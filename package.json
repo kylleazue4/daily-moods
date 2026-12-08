@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "format": "oxfmt"
+    "format": "oxfmt",
+    "test": "node --test src/lib/analytics.test.ts src/lib/supabase.test.ts src/lib/routes.test.ts src/lib/theme.test.ts src/lib/cart.test.ts src/lib/print.test.ts src/lib/orders.test.ts src/lib/chart.test.ts src/lib/photo.test.ts"
   },
   "dependencies": {
     "react": "^19.0.0",

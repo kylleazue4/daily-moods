@@ -1,10 +1,11 @@
 {
-  "description": "Browse burgers, rice meals, sandwiches, and drinks, customize orders, and manage checkout with customer sign-in options and a separate staff login.",
+  "description": "Order burgers, rice meals, sandwiches and drinks online for pickup.",
   "robots": {
     "index": false
   },
   "accessibility": {
     "addBypassLinks": false,
     "ignoreReducedMotion": false
-  }
+  },
+  "title": "Daily Moods"
 }

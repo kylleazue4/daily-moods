@@ -1,0 +1,72 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { autoGroup, report, yearly, type Sale } from "./analytics.ts";
+
+const day = (y: number, m: number, d: number, h = 12) => new Date(y, m - 1, d, h);
+const sale = (at: Date, extra: Partial<Sale> = {}): Sale => ({
+  id: String(at.getTime()), createdAt: at.toISOString(), channel: "walk_in", method: "cash", payment: "paid", status: "ready", total: 250,
+  lines: [{ name: "Burger", category: "Burgers", price: 100, qty: 2 }, { name: "Cola", category: "Drinks", price: 50, qty: 1 }], ...extra,
+});
+const march = { from: day(2026, 3, 1), to: day(2026, 3, 10), group: "day" as const };
+
+test("counts only paid, uncancelled orders inside the dates, both ends included", () => {
+  const r = report([
+    sale(day(2026, 3, 1, 0)),
+    sale(day(2026, 3, 10, 23), { channel: "online", method: "gcash" }),
+    sale(day(2026, 3, 5), { payment: "unpaid" }),
+    sale(day(2026, 3, 6), { status: "cancelled", payment: "refunded" }),
+    sale(day(2026, 3, 11)),
+  ], march);
+  assert.deepEqual(r.current, { sales: 500, orders: 2, items: 6, average: 250 });
+  assert.equal(r.series.length, 10);
+  assert.equal(r.series[0].walk_in.sales, 250);
+  assert.equal(r.series[9].online.sales, 250);
+  assert.deepEqual(r.products[0], { name: "Burger", qty: 4, sales: 400 });
+  assert.deepEqual(r.byMethod, { cash: 250, gcash: 250 });
+  assert.equal(r.byHour[23], 1);
+});
+
+test("compares with the same number of days just before", () => {
+  const r = report([sale(day(2026, 3, 2)), sale(day(2026, 2, 28)), sale(day(2026, 2, 19)), sale(day(2026, 2, 18))], march);
+  assert.equal(r.current.orders, 1);
+  assert.equal(r.previous.orders, 2);
+});
+
+test("filters by channel, payment method and category", () => {
+  const orders = [sale(day(2026, 3, 2)), sale(day(2026, 3, 3), { channel: "online", method: "card" })];
+  assert.equal(report(orders, { ...march, channel: "online" }).current.orders, 1);
+  assert.equal(report(orders, { ...march, method: "cash" }).current.sales, 250);
+  const drinks = report(orders, { ...march, category: "Drinks" });
+  assert.deepEqual(drinks.current, { sales: 100, orders: 2, items: 2, average: 50 });
+  assert.deepEqual(drinks.products.map((p) => p.name), ["Cola"]);
+});
+
+test("groups into weeks starting Monday, months and years without gaps", () => {
+  const r = report([sale(day(2026, 1, 15)), sale(day(2026, 3, 2))], { from: day(2026, 1, 15), to: day(2026, 3, 10), group: "month" });
+  assert.deepEqual(r.series.map((b) => [b.date.getMonth(), b.total.orders]), [[0, 1], [1, 0], [2, 1]]);
+  const weeks = report([], { ...march, group: "week" }).series;
+  assert.deepEqual(weeks.map((b) => b.date.getDate()), [23, 2, 9]);
+  assert.equal(report([], { from: day(2024, 6, 1), to: day(2026, 1, 1), group: "year" }).series.length, 3);
+});
+
+test("picks a grouping that keeps the chart readable", () => {
+  assert.equal(autoGroup(day(2026, 3, 1), day(2026, 3, 30)), "day");
+  assert.equal(autoGroup(day(2026, 1, 1), day(2026, 3, 30)), "week");
+  assert.equal(autoGroup(day(2021, 1, 1), day(2026, 3, 30)), "month");
+});
+
+test("lays out every year by month, comparing years up to the same date", () => {
+  const rows = yearly([sale(day(2025, 1, 5)), sale(day(2025, 12, 5)), sale(day(2026, 1, 5)), sale(day(2026, 2, 5))], {}, day(2026, 3, 10));
+  assert.deepEqual(rows.map((y) => y.year), [2025, 2026]);
+  assert.equal(rows[0].months[11].sales, 250);
+  assert.equal(rows[0].total.sales, 500);
+  assert.equal(rows[0].toDate.sales, 250);
+  assert.equal(rows[1].toDate.sales, 500);
+});
+
+test("does not compare against a time before records began", () => {
+  assert.equal(report([sale(day(2026, 2, 28)), sale(day(2026, 3, 2))], march).comparable, false);
+  assert.equal(report([sale(day(2026, 2, 1)), sale(day(2026, 3, 2))], march).comparable, true);
+  const rows = yearly([sale(day(2024, 9, 1)), sale(day(2025, 1, 3)), sale(day(2026, 1, 3))], {}, day(2026, 3, 10));
+  assert.deepEqual(rows.map((y) => y.partial), [true, false, false]);
+});
