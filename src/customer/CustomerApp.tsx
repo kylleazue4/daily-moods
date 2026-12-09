@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { api, useAccount, useDb } from "../lib/data.ts";
 import { useStored } from "../lib/local.ts";
 import { flyToCart } from "../lib/fly.ts";
+import { localInput, payOnlineOnly, pickupError } from "../lib/pickup.ts";
 import { CART_LIMIT, cartCount, cartRoom, isShort } from "../lib/cart.ts";
 import { isActive } from "../lib/orders.ts";
 import type { Order, PayMethod, Product, User } from "../lib/types.ts";
@@ -419,12 +420,10 @@ function Menu({ add, choose, category, setCategory }: Shop & { category: string;
 }
 
 /* ---------- Cart and checkout ---------- */
-/** Now, in the form a datetime-local input expects. */
-const localNow = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 
 function Checkout({ cart, setQty, clear }: Shop & { user: User; clear: () => void }) {
   const db = useDb();
-  const [timing, setTiming] = useState<"pickup" | "online">("pickup");
+  const [choice, setChoice] = useState<"pickup" | "online">("pickup");
   const [method, setMethod] = useState<PayMethod>("gcash");
   const [pickupAt, setPickupAt] = useState("");
   const [note, setNote] = useState("");
@@ -437,11 +436,15 @@ function Checkout({ cart, setQty, clear }: Shop & { user: User; clear: () => voi
   });
   const total = lines.reduce((sum, l) => sum + l.product.price * l.qty, 0);
   const blocked = lines.some((l) => isShort(l.product, l.qty));
+  // An order for another day must be paid online: nobody can be left holding food that was made but never paid for.
+  const onlineOnly = payOnlineOnly(pickupAt);
+  const timing = onlineOnly ? "online" : choice;
 
   const check = () => {
     const short = lines.find((l) => isShort(l.product, l.qty));
     if (short) throw new Error(`Not enough stock for ${short.product.name}.`);
-    if (pickupAt && !(new Date(pickupAt).getTime() > Date.now())) throw new Error("Pickup time must be in the future.");
+    const problem = pickupError(pickupAt);
+    if (problem) throw new Error(problem);
   };
   const place = async () => {
     const placed = await attempt(() => api.placeOrder({
@@ -496,18 +499,21 @@ function Checkout({ cart, setQty, clear }: Shop & { user: User; clear: () => voi
             ))}
           </div>
           <div className="card grid gap-4 sm:grid-cols-2">
-            <Field label="Pickup time (leave empty for as soon as possible)"><input className="input" type="datetime-local" min={localNow()} value={pickupAt} onChange={(e) => setPickupAt(e.target.value)} /></Field>
+            <Field label="Pickup time (leave empty for as soon as possible)"><input className="input" type="datetime-local" min={localInput(new Date())} value={pickupAt} onChange={(e) => setPickupAt(e.target.value)} /></Field>
             <Field label="Note for the kitchen"><input className="input" maxLength={200} placeholder="No onions, less ice…" value={note} onChange={(e) => setNote(e.target.value)} /></Field>
           </div>
         </div>
         <aside className="card space-y-4 lg:sticky lg:top-24">
           <h2 className="font-bold">Payment</h2>
-          {([["pickup", "Pay at pickup", "Pay at the counter when you collect"], ["online", "Pay online now", "Card, GCash or Maya"]] as const).map(([value, title, text]) => (
-            <label key={value} className={`choice ${timing === value ? "choice-on" : ""}`}>
-              <input type="radio" name="timing" checked={timing === value} onChange={() => setTiming(value)} />
-              <span><b className="block text-sm">{title}</b><span className="text-xs text-muted">{text}</span></span>
-            </label>
-          ))}
+          {([["pickup", "Pay at pickup", "Pay at the counter when you collect"], ["online", "Pay online now", "Card, GCash or Maya"]] as const).map(([value, title, text]) => {
+            const off = value === "pickup" && onlineOnly;
+            return (
+              <label key={value} className={`choice ${timing === value ? "choice-on" : ""} ${off ? "opacity-50" : ""}`}>
+                <input type="radio" name="timing" checked={timing === value} disabled={off} onChange={() => setChoice(value)} />
+                <span><b className="block text-sm">{title}</b><span className="text-xs text-muted">{off ? "Not available for a pickup on another day" : text}</span></span>
+              </label>
+            );
+          })}
           {timing === "online" && (
             <div className="grid grid-cols-3 gap-2">
               {(["gcash", "maya", "card"] as const).map((m) => (

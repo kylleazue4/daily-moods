@@ -326,6 +326,10 @@ begin
   if v_paid and (p_method is null or p_method not in ('card','gcash','maya'))
     then raise exception 'Choose an online payment method.'; end if;
   if p_pickup_at is not null and p_pickup_at <= now() then raise exception 'Pickup time must be in the future.'; end if;
+  -- A pickup on another day must be paid online. The shop's day is Philippine time; change the zone if yours differs.
+  if not v_paid and p_pickup_at is not null
+     and (p_pickup_at at time zone 'Asia/Manila')::date <> (now() at time zone 'Asia/Manila')::date
+    then raise exception 'An order for another day must be paid online.'; end if;
   select name into v_name from public.profiles where id = auth.uid();
   insert into public.orders (channel, customer_id, customer_name, order_type, method, payment, status, pickup_at, note)
   values ('online', auth.uid(), v_name, 'pickup', case when v_paid then p_method end,
