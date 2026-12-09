@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { api, useAccount, useDb } from "../lib/data.ts";
 import { useStored } from "../lib/local.ts";
+import { flyToCart } from "../lib/fly.ts";
 import { CART_LIMIT, cartCount, cartRoom, isShort } from "../lib/cart.ts";
 import { isActive } from "../lib/orders.ts";
 import type { Order, PayMethod, Product, User } from "../lib/types.ts";
@@ -39,7 +40,10 @@ export default function CustomerApp({ path }: { path: string }) {
       }
       const inCart = cart[product.id] ?? 0;
       const added = product.active ? Math.min(qty, cartRoom(product.maxQty, inCart)) : 0;
-      if (added) setCart({ ...cart, [product.id]: inCart + added });
+      if (added) {
+        flyToCart(document.activeElement, product.image);
+        setCart({ ...cart, [product.id]: inCart + added });
+      }
       setToast(added ? `${added} × ${product.name} added to cart` : `No more ${product.name} in stock`);
       window.setTimeout(() => setToast(""), 2200);
       return added > 0;
@@ -78,9 +82,9 @@ export default function CustomerApp({ path }: { path: string }) {
             <ThemeToggle />
             {user ? (
               <>
-                <button className="btn btn-soft relative" onClick={() => go("/cart")} aria-label={`Cart, ${count} ${count === 1 ? "product" : "products"}`}>
+                <button id="cart-button" className="btn btn-soft relative" onClick={() => go("/cart")} aria-label={`Cart, ${count} ${count === 1 ? "product" : "products"}`}>
                   <Icon name="cart" size={18} /><span className="hidden sm:inline">Cart</span>
-                  {count > 0 && <span className="count-dot">{count}</span>}
+                  {count > 0 && <span key={count} className="count-dot motion-safe:animate-[pop_0.4s_ease-out_0.6s_both]">{count}</span>}
                 </button>
                 <button className="btn btn-ghost" onClick={() => void api.signOut().then(() => go("/"))}>
                   <Icon name="logout" size={18} /> Sign out

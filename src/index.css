@@ -317,6 +317,11 @@
 @keyframes breathe {
   50% { scale: 1.08; rotate: 2deg; }
 }
+@keyframes pop {
+  0% { scale: 0.3; }
+  60% { scale: 1.35; }
+  100% { scale: 1; }
+}
 @keyframes fade {
   from { opacity: 0; }
 }
