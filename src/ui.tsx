@@ -1,5 +1,5 @@
-import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
-import { api } from "./lib/data.ts";
+import { Component, createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ImgHTMLAttributes, type ReactNode } from "react";
+import { api, useBusy } from "./lib/data.ts";
 import { url } from "./lib/routes.ts";
 import { currentTheme, setTheme, subscribeTheme } from "./lib/theme.ts";
 import type { Order, OrderStatus, PayMethod, User } from "./lib/types.ts";
@@ -97,6 +97,73 @@ export function Logo({ onClick, sub }: { onClick?: () => void; sub?: string }) {
   );
 }
 
+/* ---------- Loading ---------- */
+/** Full-screen brand screen. index.html draws the same markup before the app has loaded, so the hand-off is seamless. */
+export function Splash({ text = "Getting things ready…" }: { text?: string }) {
+  return (
+    <div className="splash" role="status" aria-live="polite">
+      <span className="splash-mark">DM</span>
+      <b className="splash-name">Daily Moods</b>
+      <span className="splash-bar" aria-hidden="true" />
+      <span className="splash-text">{text}</span>
+    </div>
+  );
+}
+
+export const Skeleton = ({ className = "" }: { className?: string }) => <div aria-hidden="true" className={`skeleton ${className}`} />;
+
+/** Placeholder shown while a screen's code downloads. Roughly the shape of a page: heading, cards. */
+export function PageLoading() {
+  return (
+    <div role="status" aria-label="Loading" className="mx-auto w-full max-w-6xl space-y-6 px-4 py-8">
+      <Skeleton className="h-28 w-full" />
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-32" />)}
+      </div>
+      <Skeleton className="h-64 w-full" />
+    </div>
+  );
+}
+
+/** Thin bar across the top while anything is being saved. */
+export function TopBar() {
+  const busy = useBusy();
+  return busy ? <div className="topbar" role="progressbar" aria-label="Saving" /> : null;
+}
+
+/** A picture that loads when it nears the screen, shows a shimmer meanwhile, then fades in. */
+export function Img({ className = "", onLoad, onError, ...rest }: ImgHTMLAttributes<HTMLImageElement>) {
+  const [state, setState] = useState<"loading" | "done" | "failed">("loading");
+  return (
+    <img
+      loading="lazy" decoding="async" {...rest}
+      className={`${className} img-fade ${state === "loading" ? "img-loading" : ""}`}
+      onLoad={(e) => { setState("done"); onLoad?.(e); }}
+      onError={(e) => { setState("failed"); onError?.(e); }}
+    />
+  );
+}
+
+/** Catches a screen that crashes or whose code could not be downloaded (for example after a new release). */
+export class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div className="grid min-h-screen place-items-center p-4">
+        <div className="card max-w-md space-y-3 text-center">
+          <h1 className="text-lg font-extrabold">Something went wrong</h1>
+          <p className="text-sm text-muted">The page could not be shown. This can happen right after an update. Reloading usually fixes it.</p>
+          <button className="btn btn-primary" onClick={() => window.location.reload()}>Reload</button>
+        </div>
+      </div>
+    );
+  }
+}
+
 export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -169,7 +236,7 @@ export function PageHead({ title, text, eyebrow, children }: { title: string; te
     );
   return (
     <div className="relative isolate mb-6 flex min-h-36 flex-wrap items-center justify-between gap-4 overflow-hidden rounded-xl bg-brown p-6 text-white md:px-8 print:hidden">
-      <img src={photo} alt="" className="absolute inset-0 -z-10 size-full object-cover" />
+      <Img src={photo} alt="" className="absolute inset-0 -z-10 size-full object-cover" />
       <div className="absolute inset-0 -z-10 bg-[#2b170d]/70" />
       {heading}
       {children && <div className="banner-actions text-ink">{children}</div>}

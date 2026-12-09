@@ -31,18 +31,32 @@ export function createClient({ url, key, storageKey, storage, fetch: send = (...
 
   async function request(path: string, init: { method?: string; body?: unknown; token?: string; headers?: Record<string, string> } = {}) {
     const isFile = typeof Blob !== "undefined" && init.body instanceof Blob;
-    const response = await send(`${base}${path}`, {
-      method: init.method ?? (init.body === undefined ? "GET" : "POST"),
-      headers: {
-        apikey: key,
-        ...(init.token ? { Authorization: `Bearer ${init.token}` } : {}),
-        ...(isFile ? {} : { "Content-Type": "application/json" }),
-        ...init.headers,
-      },
-      body: init.body === undefined ? undefined : isFile ? (init.body as Blob) : JSON.stringify(init.body),
-    });
+    let response: Response;
+    try {
+      response = await send(`${base}${path}`, {
+        method: init.method ?? (init.body === undefined ? "GET" : "POST"),
+        headers: {
+          apikey: key,
+          ...(init.token ? { Authorization: `Bearer ${init.token}` } : {}),
+          ...(isFile ? {} : { "Content-Type": "application/json" }),
+          ...init.headers,
+        },
+        body: init.body === undefined ? undefined : isFile ? (init.body as Blob) : JSON.stringify(init.body),
+      });
+    } catch {
+      throw new ApiError("Could not reach the server. Check your connection and try again.", 0);
+    }
     const text = await response.text();
-    const data = text ? JSON.parse(text) : undefined;
+    let data;
+    try {
+      data = text ? JSON.parse(text) : undefined;
+    } catch {
+      // A proxy or outage can answer with an HTML page instead of JSON.
+      throw new ApiError(
+        response.ok ? "The server sent an unexpected reply. Please try again." : `The server had a problem (${response.status}). Please try again.`,
+        response.status,
+      );
+    }
     if (!response.ok)
       throw new ApiError(data?.msg || data?.message || data?.error_description || data?.error || "The request failed.", response.status);
     return data;
@@ -56,7 +70,8 @@ export function createClient({ url, key, storageKey, storage, fetch: send = (...
     refreshing ??= request("/auth/v1/token?grant_type=refresh_token", { body: { refresh_token: session.refresh_token } })
       .then(save)
       .catch((error) => {
-        if (error instanceof ApiError && error.status < 500) clear();
+        // Only a refusal ends the session; being offline or a server outage must not sign anyone out.
+        if (error instanceof ApiError && error.status >= 400 && error.status < 500) clear();
         else throw error;
       })
       .finally(() => (refreshing = undefined));

@@ -1,17 +1,28 @@
-import type { ReactNode } from "react";
+import { Suspense, useEffect, type ReactNode } from "react";
+import { lazyScreen, whenIdle } from "../lib/lazy.ts";
 import { api, useAccount, useDb } from "../lib/data.ts";
-import { BannerPhoto, ErrorNote, Field, formValues, go, Icon, Logo, PasswordForm, Redirect, ThemeToggle, useAction } from "../ui.tsx";
+import { BannerPhoto, ErrorNote, Field, formValues, go, Icon, Logo, PageLoading, PasswordForm, Redirect, ThemeToggle, useAction } from "../ui.tsx";
 import { PHOTOS } from "../customer/photos.ts";
-import { Accounts, Inventory, Products, Settings, StoreForm } from "./Admin.tsx";
-import { Dashboard } from "./Dashboard.tsx";
-import { History, Pos } from "./Staff.tsx";
-import { Kitchen, Prepared } from "./Kitchen.tsx";
 import { kitchenQueue, toCollect } from "../lib/orders.ts";
 import type { EmployeeRole } from "../lib/types.ts";
 
+// Every screen is its own download, fetched when first opened and warmed up in the background after sign-in.
+const Pos = lazyScreen(() => import("./Staff.tsx").then((m) => ({ default: m.Pos })));
+const History = lazyScreen(() => import("./Staff.tsx").then((m) => ({ default: m.History })));
+const Kitchen = lazyScreen(() => import("./Kitchen.tsx").then((m) => ({ default: m.Kitchen })));
+const Prepared = lazyScreen(() => import("./Kitchen.tsx").then((m) => ({ default: m.Prepared })));
+const Dashboard = lazyScreen(() => import("./Dashboard.tsx").then((m) => ({ default: m.Dashboard })));
+const Orders = lazyScreen(() => import("./Admin.tsx").then((m) => ({ default: m.Orders })));
+const Inventory = lazyScreen(() => import("./Admin.tsx").then((m) => ({ default: m.Inventory })));
+const Products = lazyScreen(() => import("./Admin.tsx").then((m) => ({ default: m.Products })));
+const Accounts = lazyScreen(() => import("./Admin.tsx").then((m) => ({ default: m.Accounts })));
+const Settings = lazyScreen(() => import("./Admin.tsx").then((m) => ({ default: m.Settings })));
+const StoreForm = lazyScreen(() => import("./Admin.tsx").then((m) => ({ default: m.StoreForm })));
+const PRELOAD: Record<string, { preload: () => void }> = { pos: Pos, history: History, kitchen: Kitchen, prepared: Prepared, dashboard: Dashboard, orders: Orders, inventory: Inventory, products: Products, accounts: Accounts, settings: Settings };
+
 const BANNERS: Record<string, string> = {
   pos: PHOTOS.burger2, kitchen: PHOTOS.chicken2, history: PHOTOS.sandwich2, prepared: PHOTOS.sandwich2, dashboard: PHOTOS.hero,
-  inventory: PHOTOS.chicken, products: PHOTOS.sandwich, accounts: PHOTOS.drink, settings: PHOTOS.burger,
+  orders: PHOTOS.burger2, inventory: PHOTOS.chicken, products: PHOTOS.sandwich, accounts: PHOTOS.drink, settings: PHOTOS.burger,
 };
 const HEADER = "sticky top-0 z-30 bg-page shadow-[0_1px_5px_rgb(74_44_29/0.13)] print:hidden";
 const HEADER_ROW = "flex flex-wrap items-center gap-x-5 px-4 md:min-h-17 md:px-[clamp(24px,3.5vw,64px)]";
@@ -19,7 +30,7 @@ const HEADER_ROW = "flex flex-wrap items-center gap-x-5 px-4 md:min-h-17 md:px-[
 const NAV = {
   front: [["pos", "register", "Point of sale"], ["history", "clock", "Transaction history"]],
   back: [["kitchen", "bag", "Kitchen orders"], ["prepared", "clock", "Prepared history"]],
-  admin: [["dashboard", "chart", "Dashboard"], ["inventory", "box", "Inventory"], ["products", "tag", "Products"], ["accounts", "users", "Accounts"], ["settings", "gear", "Settings"]],
+  admin: [["dashboard", "chart", "Dashboard"], ["orders", "bag", "Orders"], ["inventory", "box", "Inventory"], ["products", "tag", "Products"], ["accounts", "users", "Accounts"], ["settings", "gear", "Settings"]],
 };
 const ROLE_NAME: Record<EmployeeRole, string> = { front: "Front staff", back: "Back staff", admin: "Admin" };
 
@@ -27,6 +38,11 @@ export default function EmployeeApp({ path }: { path: string }) {
   const user = useAccount();
   const db = useDb();
   const leave = () => void api.signOut().then(() => go("/admin/login"));
+  const role_ = user?.role;
+  useEffect(() => {
+    const slugs = NAV[role_ as EmployeeRole]?.map(([slug]) => slug) ?? [];
+    if (slugs.length) whenIdle(() => slugs.forEach((slug) => PRELOAD[slug]?.preload()));
+  }, [role_]);
 
   if (!user) return path === "/admin/login" ? <Login /> : <Redirect to="/admin/login" />;
 
@@ -67,6 +83,7 @@ export default function EmployeeApp({ path }: { path: string }) {
     kitchen: <Kitchen />,
     prepared: <Prepared />,
     dashboard: <Dashboard />,
+    orders: <Orders />,
     inventory: <Inventory />,
     products: <Products />,
     accounts: <Accounts user={user} />,
@@ -96,7 +113,9 @@ export default function EmployeeApp({ path }: { path: string }) {
         </div>
       </header>
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8">
-        <BannerPhoto.Provider value={BANNERS[page]}>{screens[page]}</BannerPhoto.Provider>
+        <BannerPhoto.Provider value={BANNERS[page]}>
+          <Suspense fallback={<PageLoading />}><div key={page} className="page-in">{screens[page]}</div></Suspense>
+        </BannerPhoto.Provider>
       </main>
       <footer className="mt-10 bg-brown py-5 text-center text-xs text-cream/70 print:hidden">© {new Date().getFullYear()} Daily Moods · {role} portal</footer>
     </div>

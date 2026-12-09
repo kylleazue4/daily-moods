@@ -5,7 +5,7 @@ import { api, useAccount, useDb } from "../lib/data.ts";
 import { mySales, toCollect } from "../lib/orders.ts";
 import type { Order, PayMethod } from "../lib/types.ts";
 import {
-  Empty, ErrorNote, Field, Icon, METHOD_LABEL, Modal, money, PageHead, paymentText, StatusBadge, useAction, when,
+  Confirm, Empty, ErrorNote, Field, Icon, Img, METHOD_LABEL, Modal, money, PageHead, paymentText, StatusBadge, useAction, when,
 } from "../ui.tsx";
 
 export const METHODS: PayMethod[] = ["cash", "gcash", "maya", "card"];
@@ -68,7 +68,7 @@ export function Pos() {
             const available = p.maxQty > (ticket[p.id] ?? 0);
             return (
               <button key={p.id} className="card group overflow-hidden !p-0 text-left transition hover:-translate-y-1 hover:!border-mustard hover:shadow-xl active:scale-95 disabled:opacity-45" disabled={!available} onClick={() => setQty(p.id, (ticket[p.id] ?? 0) + 1)}>
-                {p.image && <img src={p.image} alt="" loading="lazy" className="aspect-[4/3] w-full object-cover transition duration-500 group-hover:scale-105" />}
+                {p.image && <Img src={p.image} alt="" loading="lazy" className="aspect-[4/3] w-full object-cover transition duration-500 group-hover:scale-105" />}
                 <span className="block p-3">
                   <span className="block text-[11px] text-muted">{p.category}</span>
                   <b className="block text-sm leading-snug">{p.name}</b>
@@ -130,6 +130,8 @@ export function Pos() {
 function PickupPayments({ onPaid }: { onPaid: (orderId: string) => void }) {
   const waiting = toCollect(useDb().orders);
   const [paying, setPaying] = useState<Order>();
+  const [noShow, setNoShow] = useState<Order>();
+  const { error, attempt } = useAction();
   if (!waiting.length && !paying) return null;
   return (
     <div className="card mb-5 !border-mustard">
@@ -138,10 +140,18 @@ function PickupPayments({ onPaid }: { onPaid: (orderId: string) => void }) {
         {waiting.map((o) => (
           <li key={o.id} className="flex flex-wrap items-center justify-between gap-3 py-2">
             <span><b>{o.number}</b> · {o.customerName}<span className="block text-xs text-muted">{o.lines.map((l) => `${l.qty} × ${l.name}`).join(", ")}</span></span>
-            <button className="btn btn-primary" onClick={() => setPaying(o)}>Collect {money(o.total)}</button>
+            <span className="flex gap-2">
+              <button className="btn btn-ghost !text-danger" onClick={() => setNoShow(o)}>Not collected</button>
+              <button className="btn btn-primary" onClick={() => setPaying(o)}>Collect {money(o.total)}</button>
+            </span>
           </li>
         ))}
       </ul>
+      <div className="mt-2"><ErrorNote message={error} /></div>
+      {noShow && (
+        <Confirm title={`Cancel ${noShow.number}?`} action="Cancel order" text="The customer did not come for it. The order is cancelled and its ingredients go back into stock."
+          onClose={() => setNoShow(undefined)} onYes={() => void attempt(() => api.cancelOrder(noShow.id))} />
+      )}
       {paying && <CollectModal order={paying} onClose={() => setPaying(undefined)} onPaid={() => { setPaying(undefined); onPaid(paying.id); }} />}
     </div>
   );

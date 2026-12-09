@@ -1,9 +1,12 @@
-import type { ReactNode } from "react";
-import CustomerApp from "./customer/CustomerApp.tsx";
-import EmployeeApp from "./employee/EmployeeApp.tsx";
+import { Suspense, useEffect, type ReactNode } from "react";
 import { isConfigured, refresh, useData } from "./lib/data.ts";
+import { lazyScreen } from "./lib/lazy.ts";
 import { route } from "./lib/routes.ts";
-import { Redirect, usePath } from "./ui.tsx";
+import { ErrorBoundary, Redirect, Splash, TopBar, usePath } from "./ui.tsx";
+
+// Each portal is its own download: customers never fetch the admin code, and employees never fetch the shop.
+const CustomerApp = lazyScreen(() => import("./customer/CustomerApp.tsx"));
+const EmployeeApp = lazyScreen(() => import("./employee/EmployeeApp.tsx"));
 
 const Notice = ({ title, children }: { title: string; children?: ReactNode }) => (
   <div className="grid min-h-screen place-items-center p-4">
@@ -15,18 +18,34 @@ const Notice = ({ title, children }: { title: string; children?: ReactNode }) =>
 );
 
 export default function App() {
+  return (
+    <ErrorBoundary>
+      <TopBar />
+      <Screens />
+    </ErrorBoundary>
+  );
+}
+
+function Screens() {
   const target = route(usePath());
   const { ready, loaded, error } = useData();
+  const portal = "portal" in target ? target.portal : undefined;
+  // Start the portal's code download as soon as we know which one it is, in parallel with the data request.
+  useEffect(() => {
+    if (portal === "admin") EmployeeApp.preload();
+    else if (portal === "customer") CustomerApp.preload();
+  }, [portal]);
+
   if ("redirect" in target) return <Redirect to={target.redirect} />;
   if (!isConfigured)
     return (
       <Notice title="Connect Supabase">
         <p className="text-sm text-muted">
-          Put VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in a <b>.env.local</b> file, then restart the app. Steps are in DEPLOYMENT.md.
+          Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY. Locally, put them in a <b>.env.local</b> file and restart. On Vercel, add them under Project Settings → Environment Variables and redeploy.
         </p>
       </Notice>
     );
-  if (!ready) return <Notice title="Loading…" />;
+  if (!ready) return <Splash />;
   if (!loaded)
     return (
       <Notice title="Could not reach the database">
@@ -37,7 +56,9 @@ export default function App() {
   return (
     <>
       {error && <p role="alert" className="bg-red-700 px-4 py-2 text-center text-sm font-semibold text-white">Not up to date: {error}</p>}
-      {target.portal === "admin" ? <EmployeeApp path={target.page} /> : <CustomerApp path={target.page} />}
+      <Suspense fallback={<Splash text="Loading…" />}>
+        {target.portal === "admin" ? <EmployeeApp path={target.page} /> : <CustomerApp path={target.page} />}
+      </Suspense>
     </>
   );
 }

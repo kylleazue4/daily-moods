@@ -1,9 +1,10 @@
 import { useState, type ReactNode } from "react";
 import { api, useAccount, useDb } from "../lib/data.ts";
-import type { EmployeeRole, Ingredient, Product, Role, StockItem, User } from "../lib/types.ts";
+import type { EmployeeRole, Ingredient, Order, Product, Role, StockItem, User } from "../lib/types.ts";
+import { TYPE_LABEL } from "./Staff.tsx";
 import {
   Confirm, Empty, ErrorNote, Field, formValues, METHOD_LABEL, MIN_PASSWORD, Modal, money, OkNote, PageHead, PasswordForm, paymentText,
-  Icon, ProfileForm, StatusBadge, useAction, when,
+  Icon, Img, ProfileForm, StatusBadge, useAction, when,
 } from "../ui.tsx";
 
 const ROLE_LABEL: Record<Role, string> = { customer: "Customer", front: "Front staff", back: "Back staff", admin: "Admin" };
@@ -20,6 +21,48 @@ export const Stat = ({ label, value, note, icon }: { label: string; value: strin
     {icon && <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-mustard/25 text-mustard-ink"><Icon name={icon} size={18} /></span>}
   </div>
 );
+
+/* ---------- Orders (recent, with cancel) ---------- */
+export function Orders() {
+  const db = useDb();
+  const [tab, setTab] = useState<"open" | "all">("open");
+  const [cancelling, setCancelling] = useState<Order>();
+  const { error, attempt } = useAction();
+  const open = (o: Order) => o.status === "placed" || o.status === "preparing" || (o.status === "ready" && o.payment === "unpaid");
+  const shown = db.orders.filter((o) => tab === "all" || open(o));
+  return (
+    <>
+      <PageHead eyebrow="Last 31 days" title="Orders" text="Every order, online and walk-in. Cancelling puts the ingredients back and refunds a paid order." />
+      <div className="tabs mb-4">
+        <button className={`tab ${tab === "open" ? "tab-on" : ""}`} onClick={() => setTab("open")}>Open ({db.orders.filter(open).length})</button>
+        <button className={`tab ${tab === "all" ? "tab-on" : ""}`} onClick={() => setTab("all")}>All ({db.orders.length})</button>
+      </div>
+      <div className="mb-3"><ErrorNote message={error} /></div>
+      {!shown.length ? <Empty title={tab === "open" ? "No open orders" : "No orders yet"} /> : (
+        <div className="card table-wrap">
+          <table className="table">
+            <thead><tr><th>Order</th><th>Time</th><th>Customer</th><th>Type</th><th>Items</th><th>Total</th><th>Payment</th><th>Status</th><th /></tr></thead>
+            <tbody>
+              {shown.map((o) => (
+                <tr key={o.id}>
+                  <td><b>{o.number}</b></td><td>{when(o.createdAt)}</td><td>{o.customerName}</td><td>{TYPE_LABEL[o.orderType]}</td>
+                  <td>{o.lines.map((l) => `${l.qty} × ${l.name}`).join(", ")}</td><td>{money(o.total)}</td><td>{paymentText(o)}</td>
+                  <td><StatusBadge status={o.status} /></td>
+                  <td>{o.status !== "cancelled" && <button className="btn btn-ghost !text-danger" onClick={() => setCancelling(o)}>Cancel</button>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {cancelling && (
+        <Confirm title={`Cancel ${cancelling.number}?`} action="Cancel order"
+          text={cancelling.payment === "paid" ? "The order is marked refunded and its ingredients go back into stock. Give the money back yourself." : "The order is cancelled and its ingredients go back into stock."}
+          onClose={() => setCancelling(undefined)} onYes={() => void attempt(() => api.cancelOrder(cancelling.id))} />
+      )}
+    </>
+  );
+}
 
 /* ---------- Inventory ---------- */
 export function Inventory() {
@@ -173,15 +216,18 @@ function StockForm({ item, onClose }: { item?: StockItem; onClose: () => void })
       <form className="grid grid-cols-2 gap-3" onSubmit={async (e) => {
         const v = formValues(e);
         if (await attempt(() => api.saveStockItem({
-          name: v.name, unit: v.unit.trim(), supplier: v.supplier.trim(), qty: Number(v.qty), reorderLevel: Number(v.reorderLevel), unitCost: Number(v.unitCost),
+          name: v.name, unit: v.unit.trim(), supplier: v.supplier.trim(), qty: Number(v.qty ?? item?.qty ?? 0), reorderLevel: Number(v.reorderLevel), unitCost: Number(v.unitCost),
         }, item?.id))) onClose();
       }}>
         <Field label="Name"><input className="input" name="name" defaultValue={item?.name} required /></Field>
         <Field label="Unit (pcs, ml, g…)"><input className="input" name="unit" defaultValue={item?.unit ?? "pcs"} required /></Field>
-        <Field label="In stock"><input className="input" name="qty" type="number" min="0" step="any" defaultValue={item?.qty ?? 0} required /></Field>
+        {item
+          ? <Field label="In stock"><input className="input" value={`${item.qty.toLocaleString()} ${item.unit}`} readOnly disabled title="Use Restock or Dump to change stock" /></Field>
+          : <Field label="Starting stock"><input className="input" name="qty" type="number" min="0" step="any" defaultValue={0} required /></Field>}
         <Field label="Reorder at"><input className="input" name="reorderLevel" type="number" min="0" step="any" defaultValue={item?.reorderLevel ?? 0} required /></Field>
         <Field label="Unit cost (₱)"><input className="input" name="unitCost" type="number" min="0" step="any" defaultValue={item?.unitCost ?? 0} required /></Field>
         <Field label="Supplier"><input className="input" name="supplier" defaultValue={item?.supplier} /></Field>
+        {item && <p className="col-span-2 text-xs text-muted">To change the amount in stock, use Restock (delivery) or Dump (spoilage) so every change is recorded.</p>}
         <div className="col-span-2 space-y-3"><ErrorNote message={error} /><button className="btn btn-primary w-full" disabled={busy}>Save</button></div>
       </form>
     </Modal>
@@ -232,7 +278,7 @@ export function Products() {
               <tr key={p.id}>
                 <td>
                   <div className="flex items-center gap-3">
-                    {p.image ? <img src={p.image} alt="" className="size-11 rounded-lg object-cover" /> : <span className="size-11 rounded-lg bg-sand" />}
+                    {p.image ? <Img src={p.image} alt="" className="size-11 rounded-lg object-cover" /> : <span className="size-11 rounded-lg bg-sand" />}
                     <b>{p.name}</b>
                     {!p.recipe.length && <span className="badge badge-warn">No ingredients</span>}
                   </div>

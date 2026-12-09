@@ -5,7 +5,7 @@ import { CART_LIMIT, cartCount, cartRoom, isShort } from "../lib/cart.ts";
 import { isActive } from "../lib/orders.ts";
 import type { Order, PayMethod, Product, User } from "../lib/types.ts";
 import {
-  Confirm, Empty, ErrorNote, Field, formValues, go, Icon, Logo, OkNote, METHOD_LABEL, MIN_PASSWORD, Modal, money, PageHead, PasswordForm,
+  Confirm, Empty, ErrorNote, Field, formValues, go, Icon, Img, Logo, OkNote, METHOD_LABEL, MIN_PASSWORD, Modal, money, PageHead, PasswordForm,
   paymentText, ProfileForm, Redirect, STATUS_LABEL, StatusBadge, ThemeToggle, useAction, when,
 } from "../ui.tsx";
 import { PHOTOS } from "./photos.ts";
@@ -95,7 +95,7 @@ export default function CustomerApp({ path }: { path: string }) {
           </div>
         </div>
       </header>
-      <main className="flex-1">{screen}</main>
+      <main key={path} className="page-in flex-1">{screen}</main>
       <footer className="mt-16 bg-brown text-cream [--color-mustard-ink:var(--color-mustard)]">
         <div className="mx-auto grid max-w-6xl gap-8 px-4 py-10 text-sm sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr]">
           <div className="space-y-3">
@@ -144,7 +144,7 @@ function QuantityPicker({ product, inCart, onAdd, onClose }: { product: Product;
   return (
     <Modal title="Add to cart" onClose={onClose}>
       <div className="flex items-center gap-4">
-        {product.image && <img src={product.image} alt="" className="size-20 rounded-lg object-cover" />}
+        {product.image && <Img src={product.image} alt="" className="size-20 rounded-lg object-cover" />}
         <div>
           <b className="block">{product.name}</b>
           <span className="font-bold text-mustard-ink">{money(product.price)}</span>
@@ -178,7 +178,7 @@ function ProductCard({ product, add, choose, rank, best }: { product: Product; a
     <article className="card group relative flex flex-col !p-0 transition hover:-translate-y-1 hover:shadow-xl">
       {rank && <span aria-label={`Rank ${rank}`} className="pointer-events-none absolute top-24 -left-3 z-10 text-7xl font-black text-brown [-webkit-text-stroke:3px_var(--color-mustard)] [paint-order:stroke_fill]">{rank}</span>}
       <div className="relative aspect-[4/3] overflow-hidden rounded-t-lg bg-sand">
-        {product.image && <img src={product.image} alt={product.name} loading="lazy" className={`size-full object-cover transition duration-500 group-hover:scale-105 ${available ? "" : "opacity-50 grayscale"}`} />}
+        {product.image && <Img src={product.image} alt={product.name} loading="lazy" className={`size-full object-cover transition duration-500 group-hover:scale-105 ${available ? "" : "opacity-50 grayscale"}`} />}
         {best && <span className={`${TAG} top-3 left-3 bg-cream text-brown`}>BESTSELLER</span>}
         <span className={`${TAG} right-3 bottom-3 ${available ? "bg-emerald-50 text-emerald-800" : "bg-neutral-700 text-white"}`}>{available ? "Available" : "Out of stock"}</span>
       </div>
@@ -219,7 +219,7 @@ function Landing({ user, add, choose, browse }: Shop & { browse: (category: stri
   return (
     <>
       <section className="relative isolate flex min-h-[520px] items-center overflow-hidden bg-brown text-white md:min-h-[min(660px,calc(100vh-68px))]">
-        <img src={heroImage || PHOTOS.hero} alt="" className="absolute inset-0 -z-10 size-full object-cover" />
+        <img src={heroImage || PHOTOS.hero} alt="" fetchPriority="high" decoding="async" className="absolute inset-0 -z-10 size-full object-cover" />
         <div className="absolute inset-0 -z-10 bg-[#2b170d]/65" />
         <div className="grid w-full items-center gap-10 px-4 pt-16 pb-28 md:px-[clamp(24px,4.5vw,88px)] lg:grid-cols-[minmax(0,1fr)_auto]">
           <div className={RISE}>
@@ -248,7 +248,7 @@ function Landing({ user, add, choose, browse }: Shop & { browse: (category: stri
           {spotlight && (
             <div className={`hidden w-72 rotate-2 rounded-xl bg-paper p-3 text-ink shadow-2xl transition hover:rotate-0 lg:block ${RISE} [animation-delay:150ms]`}>
               <div className="relative overflow-hidden rounded-lg">
-                <img src={spotlight.image} alt={spotlight.name} className="aspect-[4/3] w-full object-cover" />
+                <Img src={spotlight.image} alt={spotlight.name} className="aspect-[4/3] w-full object-cover" />
                 <span className="absolute top-2 left-2 rounded bg-mustard px-2 py-1 text-[10px] font-extrabold tracking-wide text-brown uppercase">{top.includes(spotlight) ? "Top pick" : "On the menu"}</span>
               </div>
               <div className="flex items-center justify-between gap-3 px-1 pt-3 pb-1">
@@ -292,7 +292,7 @@ function Landing({ user, add, choose, browse }: Shop & { browse: (category: stri
               const image = items.find((p) => p.image)?.image;
               return (
                 <button key={category} className="group relative isolate flex h-52 items-end overflow-hidden rounded-xl bg-brown text-left text-white shadow-md" onClick={() => browse(category)}>
-                  {image && <img src={image} alt="" loading="lazy" className="absolute inset-0 -z-10 size-full object-cover transition duration-500 group-hover:scale-110" />}
+                  {image && <Img src={image} alt="" loading="lazy" className="absolute inset-0 -z-10 size-full object-cover transition duration-500 group-hover:scale-110" />}
                   <span className="flex w-full items-center gap-2 bg-brown/90 p-3">
                   <span className="min-w-0 flex-1">
                     <b className="block truncate text-lg">{category}</b>
@@ -330,7 +330,7 @@ function Landing({ user, add, choose, browse }: Shop & { browse: (category: stri
               <span className="text-sm opacity-75">{banner.text}</span>
               <span className="mt-2 flex items-center gap-2 text-sm font-bold">{banner.action} <Icon name="arrow" size={16} /></span>
             </span>
-            {<img src={banner.image} alt="" loading="lazy" className="absolute inset-y-0 right-0 h-full w-1/2 object-cover transition duration-500 [clip-path:polygon(28%_0,100%_0,100%_100%,0_100%)] group-hover:scale-105" />}
+            {<Img src={banner.image} alt="" loading="lazy" className="absolute inset-y-0 right-0 h-full w-1/2 object-cover transition duration-500 [clip-path:polygon(28%_0,100%_0,100%_100%,0_100%)] group-hover:scale-105" />}
           </button>
         ))}
       </section>
@@ -344,7 +344,7 @@ function Landing({ user, add, choose, browse }: Shop & { browse: (category: stri
             ["check", "Pick up", "Follow your order and collect it once it says ready.", PHOTOS.sandwich],
           ].map(([icon, title, text, image], i) => (
             <li key={title} className="card overflow-hidden !p-0">
-              <img src={image} alt="" loading="lazy" className="h-40 w-full object-cover" />
+              <Img src={image} alt="" loading="lazy" className="h-40 w-full object-cover" />
               <div className="relative p-6 pt-10">
                 <span className="absolute -top-7 left-6 grid size-14 place-items-center rounded-full border-4 border-paper bg-mustard text-brown"><Icon name={icon} /></span>
                 <span className="eyebrow">Step {i + 1}</span>
@@ -358,7 +358,7 @@ function Landing({ user, add, choose, browse }: Shop & { browse: (category: stri
 
       <section className={SECTION}>
         <div className="relative isolate flex flex-wrap items-center justify-between gap-6 overflow-hidden rounded-xl bg-brown p-8 text-cream md:p-14">
-          <img src={PHOTOS.chicken2} alt="" loading="lazy" className="absolute inset-0 -z-10 size-full object-cover" />
+          <Img src={PHOTOS.chicken2} alt="" loading="lazy" className="absolute inset-0 -z-10 size-full object-cover" />
           <div className="absolute inset-0 -z-10 bg-[#2b170d]/70" />
           <div>
             <p className="text-[11px] font-extrabold tracking-[0.2em] text-mustard uppercase">Hungry yet?</p>
@@ -415,6 +415,9 @@ function Menu({ add, choose, category, setCategory }: Shop & { category: string;
 }
 
 /* ---------- Cart and checkout ---------- */
+/** Now, in the form a datetime-local input expects. */
+const localNow = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+
 function Checkout({ cart, setQty, clear }: Shop & { user: User; clear: () => void }) {
   const db = useDb();
   const [timing, setTiming] = useState<"pickup" | "online">("pickup");
@@ -472,7 +475,7 @@ function Checkout({ cart, setQty, clear }: Shop & { user: User; clear: () => voi
           <div className="card divide-y divide-line !py-1">
             {lines.map(({ product, qty }) => (
               <div key={product.id} className="flex flex-wrap items-center gap-3 py-4">
-                {product.image && <img src={product.image} alt="" className="size-16 rounded-xl object-cover" />}
+                {product.image && <Img src={product.image} alt="" className="size-16 rounded-xl object-cover" />}
                 <div className="min-w-32 flex-1">
                   <b className="block">{product.name}</b>
                   <span className="text-sm text-muted">{money(product.price)}</span>
@@ -489,7 +492,7 @@ function Checkout({ cart, setQty, clear }: Shop & { user: User; clear: () => voi
             ))}
           </div>
           <div className="card grid gap-4 sm:grid-cols-2">
-            <Field label="Pickup time (leave empty for as soon as possible)"><input className="input" type="datetime-local" value={pickupAt} onChange={(e) => setPickupAt(e.target.value)} /></Field>
+            <Field label="Pickup time (leave empty for as soon as possible)"><input className="input" type="datetime-local" min={localNow()} value={pickupAt} onChange={(e) => setPickupAt(e.target.value)} /></Field>
             <Field label="Note for the kitchen"><input className="input" maxLength={200} placeholder="No onions, less ice…" value={note} onChange={(e) => setNote(e.target.value)} /></Field>
           </div>
         </div>

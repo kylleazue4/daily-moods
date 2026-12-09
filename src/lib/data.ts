@@ -29,6 +29,16 @@ const subscribe = (l: () => void) => {
   return () => void listeners.delete(l);
 };
 
+/* How many changes (orders, saves, sign-ins) are in flight, for the top progress bar. */
+let pending = 0;
+const busyListeners = new Set<() => void>();
+const bump = (by: number) => {
+  pending += by;
+  busyListeners.forEach((l) => l());
+};
+export const useBusy = () =>
+  useSyncExternalStore((l) => { busyListeners.add(l); return () => void busyListeners.delete(l); }, () => pending > 0);
+
 export const useData = () => useSyncExternalStore(subscribe, () => state);
 export const useDb = () => useData().db;
 export const useAccount = () => useData().user;
@@ -126,10 +136,12 @@ export function connect(which: Portal) {
 
 /** Runs a change, then reloads even if it failed (stock or status may have moved). */
 async function change<T>(action: () => Promise<T>): Promise<T> {
+  bump(1);
   try {
     return await action();
   } finally {
     await refresh();
+    bump(-1);
   }
 }
 
@@ -228,7 +240,8 @@ export const api = {
       await client.rest(id ? `stock_items?id=eq.${id}` : "stock_items", {
         method: id ? "PATCH" : "POST",
         headers: minimal,
-        body: { name: s.name.trim(), unit: s.unit.trim(), qty: s.qty, reorder_level: s.reorderLevel, unit_cost: s.unitCost, supplier: s.supplier },
+        // Quantity of an existing item changes only through orders, restocks and dumps, so the history stays complete.
+        body: { name: s.name.trim(), unit: s.unit.trim(), ...(id ? {} : { qty: s.qty }), reorder_level: s.reorderLevel, unit_cost: s.unitCost, supplier: s.supplier },
       }).catch((error) => {
         throw error.status === 409 ? new Error("A stock item with that name already exists.") : error;
       });

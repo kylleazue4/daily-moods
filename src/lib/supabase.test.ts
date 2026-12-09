@@ -78,3 +78,32 @@ test("signing up returns the new id without replacing the current session", asyn
   assert.equal(client.userId(), "boss");
   await assert.rejects(client.signUp({ email: "n@x.test", password: "pw", name: "N", phone: "" }, false), /already/);
 });
+
+test("a network failure becomes a readable error", async () => {
+  const client = createClient({
+    url: "https://x.test", key: "anon", storageKey: "s",
+    storage: { getItem: () => null, setItem: () => undefined, removeItem: () => undefined },
+    fetch: async () => { throw new TypeError("Failed to fetch"); },
+  });
+  await assert.rejects(() => client.rest("products"), (error: Error) => /could not reach the server/i.test(error.message));
+});
+
+test("an HTML error page from a proxy becomes a readable error", async () => {
+  const client = createClient({
+    url: "https://x.test", key: "anon", storageKey: "s",
+    storage: { getItem: () => null, setItem: () => undefined, removeItem: () => undefined },
+    fetch: async () => new Response("<html>Bad gateway</html>", { status: 502 }),
+  });
+  await assert.rejects(() => client.rest("products"), (error: Error & { status?: number }) => error.status === 502 && /try again/i.test(error.message));
+});
+
+test("being offline while refreshing does not sign the person out", async () => {
+  const memory = new Map<string, string>([["s", JSON.stringify({ access_token: "old", refresh_token: "r", expires_at: 1, user: { id: "u1" } })]]);
+  const client = createClient({
+    url: "https://x.test", key: "anon", storageKey: "s",
+    storage: { getItem: (k) => memory.get(k) ?? null, setItem: (k, v) => void memory.set(k, v), removeItem: (k) => void memory.delete(k) },
+    fetch: async () => { throw new TypeError("Failed to fetch"); },
+  });
+  await assert.rejects(() => client.rest("products"));
+  assert.equal(client.userId(), "u1");
+});
