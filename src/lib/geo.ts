@@ -15,3 +15,9 @@ export function metresBetween(a: Point, b: Point) {
 }
 
 export const atAddress = (at: Fix, address: Point) => metresBetween(at, address) <= ARRIVE_METRES + Math.min(at.accuracy, 50);
+
+/** What to tell someone whose location could not be read. secure is false on a plain http address. */
+export const locationProblem = (denied: boolean, secure: boolean) =>
+  !denied ? "Your location could not be found. Check that GPS is on and try again."
+  : !secure ? "Phones only share location on an https address. Open the deployed site instead."
+  : "Location permission is off. Press Allow location. If nothing appears, tap the icon beside the web address, open Permissions, set Location to Allow, then press it again.";

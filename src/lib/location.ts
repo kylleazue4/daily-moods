@@ -1,12 +1,10 @@
 /* The device's GPS, through the browser. Needs https (or localhost) and the person's permission. */
 import { useEffect, useSyncExternalStore } from "react";
-import type { Fix } from "./geo.ts";
+import { locationProblem, type Fix } from "./geo.ts";
 
 const OPTIONS: PositionOptions = { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 };
 const toFix = (p: GeolocationPosition): Fix => ({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy });
-const explain = (error: GeolocationPositionError) =>
-  error.code === error.PERMISSION_DENIED ? "Location permission is off. Allow it for this site in your browser settings."
-    : "Your location could not be found. Check that GPS is on and try again.";
+const explain = (error: GeolocationPositionError) => locationProblem(error.code === error.PERMISSION_DENIED, window.isSecureContext);
 
 export const currentPosition = () =>
   new Promise<Fix>((resolve, reject) => {
@@ -16,19 +14,34 @@ export const currentPosition = () =>
 
 /* ---------- Continuous tracking for a rider on duty ---------- */
 let state: { fix?: Fix; error: string } = { error: "" };
+let restarts = 0; // bumped to start watching again once permission is given
 const listeners = new Set<() => void>();
+const subscribe = (l: () => void) => { listeners.add(l); return () => void listeners.delete(l); };
 const set = (next: typeof state) => {
   state = next;
   listeners.forEach((l) => l());
 };
 
-export const useMyFix = () =>
-  useSyncExternalStore((l) => { listeners.add(l); return () => void listeners.delete(l); }, () => state);
+export const useMyFix = () => useSyncExternalStore(subscribe, () => state);
+
+/** Call from a button press: asks the browser for permission, then resumes tracking. */
+export async function allowLocation(): Promise<boolean> {
+  try {
+    const fix = await currentPosition();
+    restarts++;
+    set({ fix, error: "" });
+    return true;
+  } catch (e) {
+    set({ ...state, error: (e as Error).message });
+    return false;
+  }
+}
 
 const SEND_EVERY = 10000;
 
 /** While enabled, follows the GPS and sends the position every few seconds. Only works while the page is open. */
 export function useShareLocation(enabled: boolean, send: (fix: Fix) => Promise<unknown>) {
+  const restart = useSyncExternalStore(subscribe, () => restarts);
   useEffect(() => {
     if (!enabled) return set({ error: "" });
     if (!navigator.geolocation) return set({ error: "This browser cannot share a location." });
@@ -63,5 +76,5 @@ export function useShareLocation(enabled: boolean, send: (fix: Fix) => Promise<u
       document.removeEventListener("visibilitychange", keepAwake);
       void lock?.release().catch(() => undefined);
     };
-  }, [enabled]);
+  }, [enabled, restart]);
 }

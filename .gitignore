@@ -1,0 +1,16 @@
+# Installed packages and build output
+node_modules/
+dist/
+
+# Local settings and keys (.env.example stays in the repository)
+.env
+.env.*
+!.env.example
+
+# Editor, tool and system files
+.claude/
+.vercel/
+.vscode/
+.DS_Store
+Thumbs.db
+*.log

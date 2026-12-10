@@ -3,7 +3,7 @@ import { api, useAccount, useDb } from "../lib/data.ts";
 import { fetchDirections, offRoute, type Directions } from "../lib/directions.ts";
 import { ARRIVE_METRES, atAddress, metresBetween, SHOP } from "../lib/geo.ts";
 import { lazyScreen } from "../lib/lazy.ts";
-import { useMyFix } from "../lib/location.ts";
+import { allowLocation, useMyFix } from "../lib/location.ts";
 import { currentDelivery, myDelivered, offeredDelivery } from "../lib/orders.ts";
 import { shrinkPhoto } from "../lib/shrink.ts";
 import type { Order } from "../lib/types.ts";
@@ -28,6 +28,7 @@ export function Deliveries() {
         </button>
       </PageHead>
       <ErrorNote message={error || gpsError} />
+      {gpsError && <AllowLocation />}
       {me.onDuty && (
         <p className="mb-4 flex items-center gap-2 text-sm text-muted" role="status">
           <span className={`size-2.5 rounded-full ${fix ? "bg-emerald-600" : "bg-mustard"}`} />
@@ -43,6 +44,35 @@ export function Deliveries() {
         </div>
       )}
     </>
+  );
+}
+
+/** A blocked browser refuses at once without asking, so say what happened instead of appearing to do nothing. */
+function AllowLocation() {
+  const [state, setState] = useState<"idle" | "asking" | "refused">("idle");
+  // On a plain http address no button can help; the message above already says so.
+  if (!window.isSecureContext) return null;
+  return (
+    <div className="space-y-2">
+      <button type="button" className="btn btn-primary" disabled={state === "asking"} onClick={async () => {
+        setState("asking");
+        await new Promise((done) => setTimeout(done, 400));
+        if (!(await allowLocation())) setState("refused");
+      }}>
+        <Icon name="pin" size={16} /> {state === "asking" ? "Checking…" : state === "refused" ? "Try again" : "Allow location"}
+      </button>
+      {state === "refused" && (
+        <div role="alert" className="card text-sm">
+          <b>Your browser is still refusing, and it will not show the question again.</b>
+          <ol className="mt-2 list-decimal space-y-1 pl-5">
+            <li>Tap the icon at the left of the web address, open Permissions or Site settings, and set Location to Allow.</li>
+            <li>Check that location is turned on for the phone or computer, and for the browser app.</li>
+            <li>Reload this page.</li>
+          </ol>
+          <button type="button" className="btn btn-soft mt-3" onClick={() => window.location.reload()}>Reload page</button>
+        </div>
+      )}
+    </div>
   );
 }
 

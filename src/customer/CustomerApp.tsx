@@ -452,6 +452,7 @@ function Checkout({ user, cart, setQty, clear }: Shop & { user: User; clear: () 
       if (delivery.address.trim().length < 8) throw new Error("Enter your full delivery address.");
       if (!/^09[0-9]{9}$/.test(delivery.phone.trim())) throw new Error("Enter a mobile number like 09XXXXXXXXX.");
       if (!delivery.spot) throw new Error("Mark the delivery spot on the map.");
+      if (delivery.outside) throw new Error("The map pin is not on a deliverable address. Choose another spot.");
       return;
     }
     const problem = pickupError(pickupAt);

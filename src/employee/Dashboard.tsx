@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { autoGroup, drillPeriod, report, yearly, type Filters, type Group, type Sale } from "../lib/analytics.ts";
+import { autoGroup, drillPeriod, report, yearly, yearPeriod, type Filters, type Group, type Sale, type YearPeriod } from "../lib/analytics.ts";
 import { axisTicks, labelled } from "../lib/chart.ts";
 import { api, useAccount, useDb } from "../lib/data.ts";
 import { kitchenQueue } from "../lib/orders.ts";
@@ -217,9 +217,9 @@ function Trend({ series, group, metric, onPick }: { series: ReturnType<typeof re
   );
 }
 
-/** One line per year over the months. The chosen year and the one before are coloured; the rest stay in the background. */
-function Years({ rows, metric, onPick }: { rows: ReturnType<typeof yearly>; metric: Metric; onPick: (year: number, month: number) => void }) {
-  const [chosen, setChosen] = useState<number>();
+/** One line per year over the months, or the days or hours drilled into. The chosen year and the one before are coloured; the rest stay in the background. */
+function Years({ rows, metric, period, onPick }: { rows: ReturnType<typeof yearly>; metric: Metric; period?: YearPeriod; onPick: (year: number, slot: number) => void }) {
+  const [chosen, setChosen] = useState<number | undefined>(period?.date.getFullYear());
   const [hover, setHover] = useState<number>();
   const [table, setTable] = useState(false);
   if (!rows.length) return <div className="card text-sm text-muted">No sales match.</div>;
@@ -227,16 +227,20 @@ function Years({ rows, metric, onPick }: { rows: ReturnType<typeof yearly>; metr
   const now = new Date();
   const focus = rows.find((y) => y.year === chosen) ?? rows[rows.length - 1];
   const before = rows.find((y) => y.year === focus.year - 1);
-  const ticks = axisTicks(Math.max(...rows.flatMap((y) => y.months.map((m) => m[metric]))));
+  const ticks = axisTicks(Math.max(...rows.flatMap((y) => y.slots.map((s) => s[metric]))));
   const max = ticks[ticks.length - 1];
   // No point for months still to come, or from before records began.
-  const values = (y: (typeof rows)[number]) => {
-    const start = y.partial ? y.months.findIndex((m) => m.orders > 0) : 0;
-    return y.months.map((m, month) => (month < start || (y.year === now.getFullYear() && month > now.getMonth()) ? null : m[metric]));
-  };
-  const x = (month: number) => ((month + 0.5) / 12) * 100;
+  const values = (y: (typeof rows)[number]) => y.slots.map((s, i) => (i < y.first || i > y.last ? null : s[metric]));
+  const count = Math.max(...rows.map((y) => y.slots.length));
+  const slots = Array.from({ length: count }, (_, i) => i);
+  const month = MONTHS[period?.date.getMonth() ?? 0];
+  const slotName = (i: number) => (!period ? MONTHS[i] : period.level === "day" ? `${month} ${i + 1}` : hourText(i));
+  const tick = (i: number) => (!period ? MONTHS[i] : period.level === "day" ? String(i + 1) : hourText(i));
+  const marks = new Set(labelled(count, period?.level === "hour" ? 8 : 16));
+  const running = (y: (typeof rows)[number], i: number) => y.running && i === y.last;
+  const x = (i: number) => ((i + 0.5) / count) * 100;
   const top = (value: number) => 100 - (value / max) * 100;
-  const path = (points: (number | null)[], from = 0, to = 11) =>
+  const path = (points: (number | null)[], from: number, to: number) =>
     points.map((v, i) => (v === null || i < from || i > to ? "" : `${i === from || points[i - 1] === null ? "M" : "L"}${x(i)} ${top(v)}`)).join(" ");
   const style = (year: number) =>
     year === focus.year ? { stroke: "var(--color-chart)", width: 3 }
@@ -259,8 +263,8 @@ function Years({ rows, metric, onPick }: { rows: ReturnType<typeof yearly>; metr
       {table ? (
         <div className="table-wrap">
           <table className="table">
-            <thead><tr><th>Year</th>{MONTHS.map((m) => <th key={m}>{m}</th>)}</tr></thead>
-            <tbody>{rows.map((y) => <tr key={y.year}><td><b>{y.year}</b></td>{values(y).map((v, i) => <td key={i}>{v === null ? "–" : short(v)}</td>)}</tr>)}</tbody>
+            <thead><tr><th>Year</th>{slots.map((i) => <th key={i}>{slotName(i)}</th>)}</tr></thead>
+            <tbody>{rows.map((y) => <tr key={y.year}><td><b>{y.year}</b></td>{slots.map((i) => { const v = values(y)[i] ?? null; return <td key={i}>{v === null ? "–" : short(v)}</td>; })}</tr>)}</tbody>
           </table>
         </div>
       ) : (
@@ -275,40 +279,42 @@ function Years({ rows, metric, onPick }: { rows: ReturnType<typeof yearly>; metr
                 {ordered.map((y) => {
                   const points = values(y);
                   const look = style(y.year);
-                  const unfinished = y.year === now.getFullYear() ? now.getMonth() : 12;
+                  const unfinished = y.running ? y.last : points.length;
                   const line = { fill: "none", stroke: look.stroke, strokeWidth: look.width, opacity: look.opacity, vectorEffect: "non-scaling-stroke", strokeLinejoin: "round", strokeLinecap: "round" } as const;
                   return (
                     <g key={y.year}>
                       <path d={path(points, 0, unfinished - 1)} {...line} />
-                      {unfinished < 12 && unfinished > 0 && <path d={path(points, unfinished - 1, unfinished)} {...line} strokeDasharray="4 5" />}
+                      {y.running && unfinished > 0 && <path d={path(points, unfinished - 1, unfinished)} {...line} strokeDasharray="4 5" />}
                     </g>
                   );
                 })}
               </svg>
-              {marked.map((y) => values(y).map((v, month) => v !== null && (
-                <span key={`${y.year}-${month}`} className="absolute size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-paper" style={{ left: `${x(month)}%`, top: `${top(v)}%`, background: style(y.year).stroke }} />
+              {marked.map((y) => values(y).map((v, i) => v !== null && (
+                <span key={`${y.year}-${i}`} className="absolute size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-paper" style={{ left: `${x(i)}%`, top: `${top(v)}%`, background: style(y.year).stroke }} />
               )))}
               <div className="absolute inset-0 flex">
-                {MONTHS.map((m, month) => (
-                  <button key={m} onClick={() => focus.months[month].orders > 0 && onPick(focus.year, month)} className={`flex-1 cursor-pointer ${hover === month ? "bg-sand/40" : ""}`} onMouseEnter={() => setHover(month)} onFocus={() => setHover(month)} onBlur={() => setHover(undefined)}
-                    aria-label={`${m}: ${rows.map((y) => `${y.year} ${values(y)[month] === null ? "no data" : show(metric, y.months[month][metric])}`).join(", ")}`} />
+                {slots.map((i) => (
+                  <button key={i} onClick={() => period?.level !== "hour" && (focus.slots[i]?.orders ?? 0) > 0 && onPick(focus.year, i)}
+                    className={`min-w-0 flex-1 ${period?.level !== "hour" ? "cursor-pointer" : "cursor-default"} ${hover === i ? "bg-sand/40" : ""}`}
+                    onMouseEnter={() => setHover(i)} onFocus={() => setHover(i)} onBlur={() => setHover(undefined)}
+                    aria-label={`${slotName(i)}: ${rows.map((y) => { const v = values(y)[i] ?? null; return `${y.year} ${v === null ? "no data" : show(metric, v)}`; }).join(", ")}`} />
                 ))}
               </div>
-              {hover !== undefined && (
-                <div className={`pointer-events-none absolute top-2 z-10 min-w-40 rounded-lg border border-line bg-paper p-3 text-xs shadow-lg ${hover < 6 ? "-translate-x-0" : "-translate-x-full"}`} style={{ left: `${x(hover)}%` }}>
-                  <p className="mb-1 font-bold">{MONTHS[hover]}</p>
+              {hover !== undefined && hover < count && (
+                <div className={`pointer-events-none absolute top-2 z-10 min-w-40 rounded-lg border border-line bg-paper p-3 text-xs shadow-lg ${hover < count / 2 ? "-translate-x-0" : "-translate-x-full"}`} style={{ left: `${x(hover)}%` }}>
+                  <p className="mb-1 font-bold">{slotName(hover)}</p>
                   {[...rows].reverse().map((y) => {
-                    const v = values(y)[hover];
+                    const v = values(y)[hover] ?? null;
                     return v !== null && (
                       <p key={y.year} className={`flex justify-between gap-4 ${y === focus ? "font-extrabold" : "text-muted"}`}>
-                        <span>{y.year}{y.year === now.getFullYear() && hover === now.getMonth() ? " (so far)" : ""}</span><span>{show(metric, v)}</span>
+                        <span>{y.year}{running(y, hover) ? " (so far)" : ""}</span><span>{show(metric, v)}</span>
                       </p>
                     );
                   })}
                 </div>
               )}
             </div>
-            <div className="mt-2 flex text-center text-xs text-muted">{MONTHS.map((m) => <span key={m} className="min-w-0 flex-1 overflow-hidden">{m}</span>)}</div>
+            <div className="mt-2 flex text-center text-xs text-muted">{slots.map((i) => <span key={i} className="flex min-w-0 flex-1 justify-center whitespace-nowrap">{marks.has(i) ? tick(i) : ""}</span>)}</div>
           </div>
         </div>
       )}
@@ -317,10 +323,10 @@ function Years({ rows, metric, onPick }: { rows: ReturnType<typeof yearly>; metr
         {rows.map((y, i) => (
           <button key={y.year} aria-pressed={y === focus} onClick={() => setChosen(y.year)}
             className={`rounded-lg border p-3 text-left transition ${y === focus ? "border-mustard bg-mustard/15" : "border-line hover:border-mustard"}`}>
-            <span className="block text-xs font-bold text-muted">{y.year}{y.year === now.getFullYear() && " so far"}</span>
+            <span className="block text-xs font-bold text-muted">{y.year}{y.running && " so far"}</span>
             <span className="block text-lg font-extrabold">{show(metric, y.total[metric])}</span>
             <span className="block text-xs text-muted">
-              {rows[i - 1]?.year === y.year - 1 && !rows[i - 1].partial ? <><Delta now={y.toDate[metric]} before={rows[i - 1].toDate[metric]} /> to date</> : y.partial ? "Partial year" : "No fair comparison"}
+              {rows[i - 1]?.year === y.year - 1 && !rows[i - 1].partial ? <><Delta now={y.toDate[metric]} before={rows[i - 1].toDate[metric]} /> {period ? "on the year before" : "to date"}</> : y.partial ? "Partial year" : "No fair comparison"}
             </span>
           </button>
         ))}
@@ -368,8 +374,9 @@ export function Dashboard() {
   const [groupChoice, setGroup] = useState<Group | "auto">("auto");
   const [metric, setMetric] = useState<Metric>("sales");
   const [filters, setFilters] = useState<Filters>({});
+
   /* One entry per drill-down: where the dashboard was before it, and what was clicked. */
-  const [trail, setTrail] = useState<{ label: string; range: Range; custom: { from: string; to: string }; group: Group | "auto"; filters: Filters }[]>([]);
+  const [trail, setTrail] = useState<{ label: string; dated: boolean; range: Range; custom: { from: string; to: string }; group: Group | "auto"; filters: Filters }[]>([]);
 
   const today = new Date();
   const oldest = new Date(sales.reduce((min, o) => Math.min(min, Date.parse(o.createdAt)), today.getTime()));
@@ -377,7 +384,9 @@ export function Dashboard() {
   const group = groupChoice === "auto" ? autoGroup(from, to) : groupChoice;
   const data = report(sales, { ...filters, from, to, group });
   const todays = report(sales, { from: today, to: today, group: "day" }).current;
-  const years = yearly(sales, filters);
+  /* The years chart follows the dates only once something has been drilled into by date. */
+  const period = trail.some((step) => step.dated) ? yearPeriod(from, to) : undefined;
+  const years = yearly(sales, filters, today, period);
   const categories = [...new Set([...db.products.map((p) => p.category), ...sales.flatMap((o) => o.lines.map((l) => l.category))])].sort();
   const low = db.stock.filter((s) => s.qty <= s.reorderLevel);
   const waiting = kitchenQueue(db.orders).length;
@@ -390,7 +399,7 @@ export function Dashboard() {
     const dates = next.dates && { from: isoDay(next.dates[0]), to: isoDay(next.dates[1]) };
     const sameDates = !dates || (dates.from === isoDay(from) && dates.to === isoDay(to));
     if (sameDates && JSON.stringify(merged) === JSON.stringify(filters)) return;
-    setTrail([...trail, { label, range, custom, group: groupChoice, filters }]);
+    setTrail([...trail, { label, dated: !sameDates, range, custom, group: groupChoice, filters }]);
     setFilters(merged);
     if (dates) {
       setRange("custom");
@@ -467,8 +476,13 @@ export function Dashboard() {
         </section>
       </div>
 
-      <Section title="Trend over the years" text={`${METRICS[metric]} by month, one line per year. Pick a year below to compare it with the one before. Follows the filters, not the time range.`}>
-        <Years rows={years} metric={metric} onPick={(year, month) => drill(`${MONTHS[month]} ${year}`, { dates: drillPeriod(new Date(year, month, 1), "month", oldest, today) })} />
+      <Section title="Trend over the years" text={`${METRICS[metric]} ${!period ? "by month" : period.level === "day" ? `by day in ${MONTHS[period.date.getMonth()]}` : `by hour on ${MONTHS[period.date.getMonth()]} ${period.date.getDate()}`}, one line per year. Click a point to drill down; pick a year below to compare it with the one before.`}>
+        <Years key={period ? `${period.level}${isoDay(period.date)}` : "months"} rows={years} metric={metric} period={period}
+          onPick={(year, slot) => {
+            const date = period ? new Date(year, period.date.getMonth(), slot + 1) : new Date(year, slot, 1);
+            const level: Group = period ? "day" : "month";
+            drill(dateText(date, level), { dates: drillPeriod(date, level, oldest, today) });
+          }} />
       </Section>
 
       <Section title="What sells" text="For the time range and filters above.">

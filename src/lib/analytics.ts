@@ -109,20 +109,56 @@ export function report(orders: Sale[], { from, to, group, ...filters }: Filters 
   };
 }
 
-/** Each year by month. `toDate` stops at today's month and day, so years compare fairly. */
-export function yearly(orders: Sale[], filters: Filters, now = new Date()) {
-  const years = new Map<number, { year: number; months: Totals[]; total: Totals; toDate: Totals }>();
+/** What the years chart compares: months of a year, or the days of one month, or the hours of one date. */
+export type YearPeriod = { level: "day" | "hour"; date: Date };
+
+/** The level of detail that suits the dates a drill-down reached. Longer than a month stays by month. */
+export function yearPeriod(from: Date, to: Date): YearPeriod | undefined {
+  const days = Math.round((midnight(to).getTime() - midnight(from).getTime()) / 86400000) + 1;
+  return days <= 31 ? { level: days <= 1 ? "hour" : "day", date: from } : undefined;
+}
+
+/**
+ * Each year, one total per slot: month, day of the month, or hour. `first` to `last` are the slots worth drawing,
+ * and `running` marks a year whose last slot is not over yet. `toDate` stops at today, so years compare fairly.
+ */
+export function yearly(orders: Sale[], filters: Filters, now = new Date(), period?: YearPeriod) {
+  const month = period?.date.getMonth() ?? 0;
+  const day = period?.date.getDate() ?? 1;
+  const size = (year: number) => (!period ? 12 : period.level === "hour" ? 24 : new Date(year, month + 1, 0).getDate());
+  const slot = (at: Date) => (!period ? at.getMonth() : period.level === "hour" ? at.getHours() : at.getDate() - 1);
+  const inside = (at: Date) => !period || (at.getMonth() === month && (period.level === "day" || at.getDate() === day));
+
+  const years = new Map<number, { year: number; slots: Totals[]; total: Totals; toDate: Totals }>();
   const today = now.getMonth() * 100 + now.getDate();
   for (const { sales, items, at } of matching(orders, filters)) {
+    if (!inside(at)) continue;
     const year = at.getFullYear();
-    const row = years.get(year) ?? { year, months: Array.from({ length: 12 }, empty), total: empty(), toDate: empty() };
+    const row = years.get(year) ?? { year, slots: Array.from({ length: size(year) }, empty), total: empty(), toDate: empty() };
     years.set(year, row);
-    add(row.months[at.getMonth()], sales, items);
+    add(row.slots[slot(at)], sales, items);
     add(row.total, sales, items);
-    if (at.getMonth() * 100 + at.getDate() <= today) add(row.toDate, sales, items);
+    // A drilled period that today is not part of has nothing to cut off.
+    const cut = !period || (period.level === "day" && month === now.getMonth());
+    if (!cut || at.getMonth() * 100 + at.getDate() <= today) add(row.toDate, sales, items);
   }
-  // The first year is partial when records start after its first week.
+
+  // The first year is partial when records start after the period's first week, or after the first day of a drilled month.
   const first = new Date(firstSale(orders));
-  const late = first > new Date(first.getFullYear(), 0, 8);
-  return [...years.values()].sort((a, b) => a.year - b.year).map((y) => ({ ...y, partial: late && y.year === first.getFullYear() }));
+  const late = period?.level !== "hour" && first > new Date(first.getFullYear(), month, period ? 2 : 8);
+  return [...years.values()].sort((a, b) => a.year - b.year).map((y) => {
+    const partial = late && y.year === first.getFullYear();
+    // Where today falls in this year's slots, if it does.
+    const current = y.year !== now.getFullYear() ? -1
+      : !period ? now.getMonth()
+      : period.level === "day" && month === now.getMonth() ? now.getDate() - 1
+      : period.level === "hour" && month === now.getMonth() && day === now.getDate() ? now.getHours() : -1;
+    const ahead = y.year === now.getFullYear() && period && (month > now.getMonth() || (month === now.getMonth() && day > now.getDate() && period.level === "hour"));
+    return {
+      ...y, partial,
+      first: partial ? Math.max(0, y.slots.findIndex((s) => s.orders > 0)) : 0,
+      last: ahead ? -1 : current >= 0 ? current : y.slots.length - 1,
+      running: current >= 0,
+    };
+  });
 }

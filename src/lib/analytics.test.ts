@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { autoGroup, drillPeriod, report, yearly, type Sale } from "./analytics.ts";
+import { autoGroup, drillPeriod, report, yearly, yearPeriod, type Sale } from "./analytics.ts";
 
 const day = (y: number, m: number, d: number, h = 12) => new Date(y, m - 1, d, h);
 const sale = (at: Date, extra: Partial<Sale> = {}): Sale => ({
@@ -58,7 +58,7 @@ test("picks a grouping that keeps the chart readable", () => {
 test("lays out every year by month, comparing years up to the same date", () => {
   const rows = yearly([sale(day(2025, 1, 5)), sale(day(2025, 12, 5)), sale(day(2026, 1, 5)), sale(day(2026, 2, 5))], {}, day(2026, 3, 10));
   assert.deepEqual(rows.map((y) => y.year), [2025, 2026]);
-  assert.equal(rows[0].months[11].sales, 250);
+  assert.equal(rows[0].slots[11].sales, 250);
   assert.equal(rows[0].total.sales, 500);
   assert.equal(rows[0].toDate.sales, 250);
   assert.equal(rows[1].toDate.sales, 500);
@@ -91,4 +91,27 @@ test("drilling into a bar keeps to the dates already shown", () => {
   assert.deepEqual(drillPeriod(day(2026, 1, 1, 0), "year", day(2025, 1, 1), day(2026, 2, 15)), [day(2026, 1, 1, 0), day(2026, 2, 15, 0)]);
   assert.deepEqual(drillPeriod(day(2026, 3, 9, 0), "week", day(2026, 3, 1), day(2026, 3, 31)), [day(2026, 3, 9, 0), day(2026, 3, 15, 0)]);
   assert.deepEqual(drillPeriod(day(2026, 3, 9, 0), "day", day(2026, 3, 1), day(2026, 3, 31)), [day(2026, 3, 9, 0), day(2026, 3, 9, 0)]);
+});
+
+test("the years chart drills to the days of a month and the hours of a day", () => {
+  assert.equal(yearPeriod(day(2026, 1, 1), day(2026, 12, 31)), undefined);
+  assert.deepEqual(yearPeriod(day(2026, 3, 1), day(2026, 3, 31)), { level: "day", date: day(2026, 3, 1) });
+  assert.deepEqual(yearPeriod(day(2026, 3, 5), day(2026, 3, 5)), { level: "hour", date: day(2026, 3, 5) });
+
+  const orders = [sale(day(2025, 1, 2)), sale(day(2025, 3, 5, 14)), sale(day(2026, 3, 5, 18)), sale(day(2026, 3, 20)), sale(day(2026, 4, 5))];
+  const days = yearly(orders, {}, day(2026, 6, 1), { level: "day", date: day(2026, 3, 1) });
+  assert.deepEqual(days.map((y) => [y.year, y.slots.length, y.total.orders]), [[2025, 31, 1], [2026, 31, 2]]);
+  assert.equal(days[0].slots[4].sales, 250);
+
+  const hours = yearly(orders, {}, day(2026, 6, 1), { level: "hour", date: day(2026, 3, 5) });
+  assert.deepEqual(hours.map((y) => [y.year, y.slots.length, y.total.orders]), [[2025, 24, 1], [2026, 24, 1]]);
+  assert.equal(hours[1].slots[18].sales, 250);
+});
+
+test("the years chart draws no point for time still to come or before records began", () => {
+  const orders = [sale(day(2025, 3, 5)), sale(day(2026, 3, 2))];
+  const months = yearly(orders, {}, day(2026, 3, 10));
+  assert.deepEqual(months.map((y) => [y.first, y.last, y.running]), [[2, 11, false], [0, 2, true]]);
+  const days = yearly(orders, {}, day(2026, 3, 10), { level: "day", date: day(2026, 3, 1) });
+  assert.deepEqual(days.map((y) => [y.first, y.last, y.running]), [[4, 30, false], [0, 9, true]]);
 });

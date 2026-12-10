@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
     "format": "oxfmt",
-    "test": "node --test src/lib/analytics.test.ts src/lib/supabase.test.ts src/lib/routes.test.ts src/lib/theme.test.ts src/lib/cart.test.ts src/lib/print.test.ts src/lib/orders.test.ts src/lib/chart.test.ts src/lib/photo.test.ts src/lib/lazy.test.ts src/lib/pickup.test.ts src/lib/geo.test.ts src/lib/directions.test.ts"
+    "test": "node --test src/lib/analytics.test.ts src/lib/supabase.test.ts src/lib/routes.test.ts src/lib/theme.test.ts src/lib/cart.test.ts src/lib/print.test.ts src/lib/orders.test.ts src/lib/chart.test.ts src/lib/photo.test.ts src/lib/lazy.test.ts src/lib/pickup.test.ts src/lib/geo.test.ts src/lib/directions.test.ts src/lib/address.test.ts"
   },
   "dependencies": {
     "leaflet": "^1.9.4",
