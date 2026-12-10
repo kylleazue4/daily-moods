@@ -8,9 +8,10 @@ import { isActive } from "../lib/orders.ts";
 import type { Order, PayMethod, Product, User } from "../lib/types.ts";
 import {
   Confirm, Empty, ErrorNote, Field, formValues, go, Icon, Img, Logo, OkNote, METHOD_LABEL, MIN_PASSWORD, Modal, money, PageHead, PasswordForm,
-  paymentText, ProfileForm, Redirect, STATUS_LABEL, StatusBadge, ThemeToggle, useAction, when,
+  paymentText, ProfileForm, ProofButton, Redirect, STATUS_LABEL, StatusBadge, ThemeToggle, useAction, when,
 } from "../ui.tsx";
 import { PHOTOS } from "./photos.ts";
+import { DeliveryFields, DeliveryTracker, type DeliveryDetails } from "./Delivery.tsx";
 
 type Cart = Record<string, number>;
 type Shop = { user?: User; cart: Cart; setQty: (id: string, qty: number) => void; add: (p: Product, qty?: number) => boolean; choose: (p: Product) => void };
@@ -236,7 +237,7 @@ function Landing({ user, add, choose, browse }: Shop & { browse: (category: stri
               {user ? <>What's your <span className="text-mustard">mood</span> today?</> : <>Good food for <span className="text-mustard">every mood.</span></>}
             </h1>
             <p className="mt-5 max-w-xl text-base text-white/85 md:text-lg">
-              Order online, skip the line, and pick it up when it's ready. Pay at the counter, or ahead with card, GCash or Maya.
+              Order online for pickup or delivery. Pay when you get it, or ahead with card, GCash or Maya.
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
               <button className="btn btn-primary !min-h-13 !px-7 tracking-wide uppercase" onClick={() => go("/menu")}>Order now <Icon name="arrow" size={18} /></button>
@@ -245,7 +246,7 @@ function Landing({ user, add, choose, browse }: Shop & { browse: (category: stri
               </button>
             </div>
             <ul className="mt-8 flex flex-wrap gap-x-6 gap-y-2 text-sm text-white/80">
-              {["Made to order", "Pickup only, no delivery fees", "Track your order live"].map((text) => (
+              {["Made to order", "Pickup or delivery", "Track your order live"].map((text) => (
                 <li key={text} className="flex items-center gap-2"><span className="text-mustard"><Icon name="check" size={16} /></span>{text}</li>
               ))}
             </ul>
@@ -341,12 +342,12 @@ function Landing({ user, add, choose, browse }: Shop & { browse: (category: stri
       </section>
 
       <section className={SECTION}>
-        <PageHead eyebrow="Three easy steps" title="How pickup works" />
+        <PageHead eyebrow="Three easy steps" title="How ordering works" />
         <ol className="grid gap-5 sm:grid-cols-3">
           {[
-            ["bag", "Choose", "Add your favorites to the cart and pick a time.", PHOTOS.chicken],
-            ["wallet", "Pay", "Pay online now, or at the counter when you arrive.", PHOTOS.drink],
-            ["check", "Pick up", "Follow your order and collect it once it says ready.", PHOTOS.sandwich],
+            ["bag", "Choose", "Add your favorites to the cart, then choose pickup or delivery.", PHOTOS.chicken],
+            ["wallet", "Pay", "Pay online now, or when you get your order.", PHOTOS.drink],
+            ["check", "Receive", "Collect it when it says ready, or watch the rider on the way to you.", PHOTOS.sandwich],
           ].map(([icon, title, text, image], i) => (
             <li key={title} className="card overflow-hidden !p-0">
               <Img src={image} alt="" loading="lazy" className="h-40 w-full object-cover" />
@@ -394,7 +395,7 @@ function Menu({ add, choose, category, setCategory }: Shop & { category: string;
     .sort(SORTS[sort]);
   return (
     <div className="mx-auto max-w-6xl px-4 py-10">
-      <PageHead eyebrow="Made fresh when you order" title="Our menu" text="There's something delicious for every mood. All orders are for pickup." />
+      <PageHead eyebrow="Made fresh when you order" title="Our menu" text="There's something delicious for every mood. Pick up or have it delivered." />
       <div className="mb-4 flex gap-2 overflow-x-auto pb-1">
         {["All", ...new Set(live.map((p) => p.category))].map((c) => (
           <button key={c} className={`chip ${category === c ? "chip-on" : ""}`} onClick={() => setCategory(c)}>{c}</button>
@@ -421,28 +422,38 @@ function Menu({ add, choose, category, setCategory }: Shop & { category: string;
 
 /* ---------- Cart and checkout ---------- */
 
-function Checkout({ cart, setQty, clear }: Shop & { user: User; clear: () => void }) {
+function Checkout({ user, cart, setQty, clear }: Shop & { user: User; clear: () => void }) {
   const db = useDb();
   const [choice, setChoice] = useState<"pickup" | "online">("pickup");
   const [method, setMethod] = useState<PayMethod>("gcash");
   const [pickupAt, setPickupAt] = useState("");
   const [note, setNote] = useState("");
   const [paying, setPaying] = useState(false);
+  const [fulfilment, setFulfilment] = useState<"pickup" | "delivery">("pickup");
+  const [delivery, setDelivery] = useState<DeliveryDetails>({ address: "", phone: user.phone });
   const { error, busy, attempt } = useAction();
+  const toDoor = fulfilment === "delivery";
 
   const lines = Object.entries(cart).flatMap(([id, qty]) => {
     const product = db.products.find((p) => p.id === id);
     return product ? [{ product, qty }] : [];
   });
-  const total = lines.reduce((sum, l) => sum + l.product.price * l.qty, 0);
+  const fee = toDoor ? db.store.deliveryFee : 0;
+  const total = lines.reduce((sum, l) => sum + l.product.price * l.qty, 0) + fee;
   const blocked = lines.some((l) => isShort(l.product, l.qty));
   // An order for another day must be paid online: nobody can be left holding food that was made but never paid for.
-  const onlineOnly = payOnlineOnly(pickupAt);
+  const onlineOnly = !toDoor && payOnlineOnly(pickupAt);
   const timing = onlineOnly ? "online" : choice;
 
   const check = () => {
     const short = lines.find((l) => isShort(l.product, l.qty));
     if (short) throw new Error(`Not enough stock for ${short.product.name}.`);
+    if (toDoor) {
+      if (delivery.address.trim().length < 8) throw new Error("Enter your full delivery address.");
+      if (!/^09[0-9]{9}$/.test(delivery.phone.trim())) throw new Error("Enter a mobile number like 09XXXXXXXXX.");
+      if (!delivery.spot) throw new Error("Mark the delivery spot on the map.");
+      return;
+    }
     const problem = pickupError(pickupAt);
     if (problem) throw new Error(problem);
   };
@@ -451,8 +462,9 @@ function Checkout({ cart, setQty, clear }: Shop & { user: User; clear: () => voi
       items: lines.map((l) => ({ productId: l.product.id, qty: l.qty })),
       timing,
       method: timing === "online" ? method : undefined,
-      pickupAt: pickupAt ? new Date(pickupAt).toISOString() : undefined,
+      pickupAt: !toDoor && pickupAt ? new Date(pickupAt).toISOString() : undefined,
       note,
+      delivery: toDoor && delivery.spot ? { address: delivery.address.trim(), phone: delivery.phone.trim(), ...delivery.spot } : undefined,
     }));
     setPaying(false);
     if (placed) {
@@ -476,7 +488,7 @@ function Checkout({ cart, setQty, clear }: Shop & { user: User; clear: () => voi
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-8">
-      <PageHead title="Your order" text={db.store.address ? `For pickup at ${db.store.address}.` : "For pickup."} />
+      <PageHead title="Your order" text={toDoor ? "Delivered to your door." : db.store.address ? `For pickup at ${db.store.address}.` : "For pickup."} />
       <div className="grid items-start gap-6 lg:grid-cols-[1fr_380px]">
         <div className="space-y-5">
           <div className="card divide-y divide-line !py-1">
@@ -498,14 +510,18 @@ function Checkout({ cart, setQty, clear }: Shop & { user: User; clear: () => voi
               </div>
             ))}
           </div>
+          <div className="segmented">
+            {(["pickup", "delivery"] as const).map((f) => <button type="button" key={f} className={`segment ${fulfilment === f ? "segment-on" : ""}`} onClick={() => setFulfilment(f)}>{f === "pickup" ? "Pick up" : "Delivery"}</button>)}
+          </div>
+          {toDoor && <DeliveryFields value={delivery} onChange={setDelivery} />}
           <div className="card grid gap-4 sm:grid-cols-2">
-            <Field label="Pickup time (leave empty for as soon as possible)"><input className="input" type="datetime-local" min={localInput(new Date())} value={pickupAt} onChange={(e) => setPickupAt(e.target.value)} /></Field>
+            {!toDoor && <Field label="Pickup time (leave empty for as soon as possible)"><input className="input" type="datetime-local" min={localInput(new Date())} value={pickupAt} onChange={(e) => setPickupAt(e.target.value)} /></Field>}
             <Field label="Note for the kitchen"><input className="input" maxLength={200} placeholder="No onions, less ice…" value={note} onChange={(e) => setNote(e.target.value)} /></Field>
           </div>
         </div>
         <aside className="card space-y-4 lg:sticky lg:top-24">
           <h2 className="font-bold">Payment</h2>
-          {([["pickup", "Pay at pickup", "Pay at the counter when you collect"], ["online", "Pay online now", "Card, GCash or Maya"]] as const).map(([value, title, text]) => {
+          {([["pickup", toDoor ? "Pay on delivery" : "Pay at pickup", toDoor ? "Pay the rider in cash" : "Pay at the counter when you collect"], ["online", "Pay online now", "Card, GCash or Maya"]] as const).map(([value, title, text]) => {
             const off = value === "pickup" && onlineOnly;
             return (
               <label key={value} className={`choice ${timing === value ? "choice-on" : ""} ${off ? "opacity-50" : ""}`}>
@@ -521,6 +537,7 @@ function Checkout({ cart, setQty, clear }: Shop & { user: User; clear: () => voi
               ))}
             </div>
           )}
+          {toDoor && <div className="flex justify-between text-sm"><span>Delivery fee</span><span>{fee ? money(fee) : "Free"}</span></div>}
           <div className="flex justify-between border-t border-line pt-4 text-lg font-extrabold"><span>Total</span><span>{money(total)}</span></div>
           <ErrorNote message={error} />
           {blocked && <p className="text-sm font-semibold text-danger">Remove or reduce the out-of-stock items to continue.</p>}
@@ -558,6 +575,7 @@ function PaymentModal({ method, total, onClose, onPaid }: { method: PayMethod; t
 
 /* ---------- My orders ---------- */
 const STEPS = ["placed", "preparing", "ready"] as const;
+const DELIVERY_STEPS = ["placed", "preparing", "ready", "out_for_delivery", "delivered"] as const;
 
 function Orders() {
   const db = useDb();
@@ -576,25 +594,32 @@ function Orders() {
               <div><b>{order.number}</b><span className="ml-2 text-sm text-muted">{when(order.createdAt)}</span></div>
               <StatusBadge status={order.status} />
             </div>
-            {order.status !== "cancelled" && (
-              <ol className="grid grid-cols-3 gap-2">
-                {STEPS.map((step, i) => (
-                  <li key={step} className="text-center text-[11px] font-semibold">
-                    <span className={`mb-1.5 block h-1.5 rounded-full ${i <= STEPS.indexOf(order.status as (typeof STEPS)[number]) ? "bg-mustard" : "bg-sand"}`} />
-                    {STATUS_LABEL[step]}
-                  </li>
-                ))}
-              </ol>
-            )}
+            {order.status !== "cancelled" && (() => {
+              const steps: readonly Order["status"][] = order.orderType === "delivery" ? DELIVERY_STEPS : STEPS;
+              return (
+                <ol className={`grid gap-2 ${steps.length > 3 ? "grid-cols-5" : "grid-cols-3"}`}>
+                  {steps.map((step, i) => (
+                    <li key={step} className="text-center text-[11px] font-semibold">
+                      <span className={`mb-1.5 block h-1.5 rounded-full ${i <= steps.indexOf(order.status) ? "bg-mustard" : "bg-sand"}`} />
+                      {order.orderType === "delivery" && step === "ready" ? "Finding a rider" : STATUS_LABEL[step]}
+                    </li>
+                  ))}
+                </ol>
+              );
+            })()}
+            {order.status === "out_for_delivery" && <DeliveryTracker order={order} />}
             <ul className="text-sm">
               {order.lines.map((l) => (
                 <li key={l.id} className="flex justify-between py-0.5"><span>{l.qty} × {l.name}</span><span>{money(l.qty * l.price)}</span></li>
               ))}
             </ul>
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3 text-sm">
-              <span className="text-muted">{paymentText(order)} · Pickup {order.pickupAt ? when(order.pickupAt) : "as soon as ready"}</span>
+              <span className="text-muted">
+                {paymentText(order)} · {order.orderType === "delivery" ? <>Deliver to {order.address}{order.deliveryFee ? ` (includes ${money(order.deliveryFee)} fee)` : ""}</> : <>Pickup {order.pickupAt ? when(order.pickupAt) : "as soon as ready"}</>}
+              </span>
               <b className="text-base">{money(order.total)}</b>
             </div>
+            {order.proofPhoto && <ProofButton path={order.proofPhoto} />}
             {order.status === "placed" && <button className="btn btn-ghost !text-danger" onClick={() => setCancelling(order)}>Cancel order</button>}
           </article>
         ))}

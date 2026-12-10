@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { autoGroup, report, yearly, type Filters, type Group, type Sale } from "../lib/analytics.ts";
+import { autoGroup, drillPeriod, report, yearly, type Filters, type Group, type Sale } from "../lib/analytics.ts";
 import { axisTicks, labelled } from "../lib/chart.ts";
 import { api, useAccount, useDb } from "../lib/data.ts";
 import { kitchenQueue } from "../lib/orders.ts";
@@ -18,8 +18,10 @@ const CHANNEL_LABEL: Record<string, string> = { walk_in: "Walk-in", online: "Onl
 
 const show = (metric: Metric, value: number) => (metric === "orders" ? value.toLocaleString("en-PH") : money(Math.round(value)));
 const short = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(n >= 1e4 ? 0 : 1)}k` : String(Math.round(n)));
+const hourText = (h: number) => `${h % 12 || 12} ${h < 12 ? "AM" : "PM"}`;
 const dateText = (d: Date, group: Group) =>
-  group === "year" ? String(d.getFullYear())
+  group === "hour" ? `${d.toLocaleDateString("en-PH", { month: "short", day: "numeric" })}, ${hourText(d.getHours())}`
+  : group === "year" ? String(d.getFullYear())
   : group === "month" ? `${MONTHS[d.getMonth()]} ${d.getFullYear()}`
   : `${group === "week" ? "Week of " : ""}${d.toLocaleDateString("en-PH", { month: "short", day: "numeric", year: "numeric" })}`;
 const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -90,8 +92,8 @@ function Segmented<T extends string>({ label, value, onChange, options }: { labe
   );
 }
 
-/** One measure in one colour, with the value printed beside each bar. */
-function Bars({ title, rows }: { title: string; rows: { label: string; value: number }[] }) {
+/** One measure in one colour, with the value printed beside each bar. Clicking a bar narrows the dashboard to it. */
+function Bars({ title, rows, onPick }: { title: string; rows: { key: string; label: string; value: number }[]; onPick: (key: string, label: string) => void }) {
   const total = rows.reduce((sum, r) => sum + r.value, 0);
   const max = Math.max(1, ...rows.map((r) => r.value));
   return (
@@ -100,9 +102,11 @@ function Bars({ title, rows }: { title: string; rows: { label: string; value: nu
       {!rows.length && <p className="text-sm text-muted">No sales match.</p>}
       <ul className="space-y-3">
         {rows.map((r) => (
-          <li key={r.label} className="text-sm">
-            <div className="mb-1 flex justify-between gap-3"><span>{r.label}</span><span className="text-muted">{money(r.value)} · {Math.round((r.value / total) * 100)}%</span></div>
-            <div className="h-2 rounded-full bg-sand"><div className="h-2 rounded-full bg-chart" style={{ width: `${(r.value / max) * 100}%` }} /></div>
+          <li key={r.key} className="text-sm">
+            <button type="button" className="block w-full cursor-pointer rounded text-left hover:bg-sand/60" onClick={() => onPick(r.key, r.label)}>
+              <span className="mb-1 flex justify-between gap-3"><span>{r.label}</span><span className="text-muted">{money(r.value)} · {Math.round((r.value / total) * 100)}%</span></span>
+              <span className="block h-2 rounded-full bg-sand"><span className="block h-2 rounded-full bg-chart" style={{ width: `${(r.value / max) * 100}%` }} /></span>
+            </button>
           </li>
         ))}
       </ul>
@@ -126,7 +130,7 @@ function Plot({ ticks, format, height, children }: { ticks: number[]; format: (n
   );
 }
 
-function Columns({ title, note, labels, values }: { title: string; note: string; labels: string[]; values: number[] }) {
+function Columns({ title, note, labels, values, onPick }: { title: string; note: string; labels: string[]; values: number[]; onPick: (index: number) => void }) {
   const ticks = axisTicks(Math.max(...values));
   const max = ticks[ticks.length - 1];
   const peak = values.indexOf(Math.max(...values));
@@ -136,7 +140,12 @@ function Columns({ title, note, labels, values }: { title: string; note: string;
       <p className="mb-3 text-sm text-muted">{values[peak] ? <>Busiest: <b className="text-ink">{labels[peak]}</b> ({values[peak].toLocaleString()} {note})</> : "No sales match."}</p>
       <Plot ticks={ticks} format={short} height="h-44">
         <div className="flex h-full items-end gap-1">
-          {values.map((v, i) => <div key={labels[i]} title={`${labels[i]}: ${v} ${note}`} className={`flex-1 rounded-t ${i === peak && v ? "bg-chart" : "bg-[#eac977]"}`} style={{ height: `${(v / max) * 100}%` }} />)}
+          {values.map((v, i) => (
+            <button type="button" key={labels[i]} title={`${labels[i]}: ${v} ${note}`} aria-label={`${labels[i]}: ${v} ${note}`} disabled={!v} onClick={() => onPick(i)}
+              className="flex h-full flex-1 cursor-pointer items-end rounded-t hover:bg-sand/60 disabled:cursor-default">
+              <span className={`block w-full rounded-t ${i === peak && v ? "bg-chart" : "bg-[#eac977]"}`} style={{ height: `${(v / max) * 100}%` }} />
+            </button>
+          ))}
         </div>
       </Plot>
       <div className="mt-1 ml-13 flex gap-1 text-center text-[10px] leading-tight text-muted">{labels.map((l) => <span key={l} className="min-w-0 flex-1 overflow-hidden">{l}</span>)}</div>
@@ -145,14 +154,15 @@ function Columns({ title, note, labels, values }: { title: string; note: string;
 }
 
 /** The main chart. Sales and orders stack walk-in on online; an average cannot be stacked. */
-function Trend({ series, group, metric }: { series: ReturnType<typeof report>["series"]; group: Group; metric: Metric }) {
+function Trend({ series, group, metric, onPick }: { series: ReturnType<typeof report>["series"]; group: Group; metric: Metric; onPick: (date: Date) => void }) {
   const [hover, setHover] = useState<number>();
   const [table, setTable] = useState(false);
   const ticks = axisTicks(Math.max(...series.map((b) => b.total[metric])));
   const max = ticks[ticks.length - 1];
   const marks = labelled(series.length, 10);
   const axisText = (d: Date) =>
-    group === "year" ? String(d.getFullYear())
+    group === "hour" ? hourText(d.getHours())
+    : group === "year" ? String(d.getFullYear())
     : group === "month" ? `${MONTHS[d.getMonth()]} ’${String(d.getFullYear()).slice(2)}`
     : `${MONTHS[d.getMonth()]} ${d.getDate()}`;
   const shown = series[Math.min(hover ?? series.length - 1, series.length - 1)];
@@ -185,7 +195,7 @@ function Trend({ series, group, metric }: { series: ReturnType<typeof report>["s
           <Plot ticks={ticks} format={(n) => (metric === "orders" ? short(n) : `₱${short(n)}`)} height="h-72">
             <div className="flex h-full items-stretch gap-px sm:gap-0.5" onMouseLeave={() => setHover(undefined)}>
               {series.map((b, i) => (
-                <button key={b.date.getTime()} className={`flex min-w-0 flex-1 flex-col items-center justify-end gap-px ${hover === i ? "bg-sand/60" : ""}`}
+                <button key={b.date.getTime()} onClick={() => group !== "hour" && b.total.orders > 0 && onPick(b.date)} className={`${group !== "hour" && b.total.orders ? "cursor-pointer" : "cursor-default"} flex min-w-0 flex-1 flex-col items-center justify-end gap-px ${hover === i ? "bg-sand/60" : ""}`}
                   aria-label={`${dateText(b.date, group)}: ${detail(b)}`} onMouseEnter={() => setHover(i)} onFocus={() => setHover(i)}>
                   {parts.map(([key, color]) => <span key={key} className={`w-full max-w-10 shrink-0 first:rounded-t ${color}`} style={{ height: `${(b[key][metric] / max) * 100}%` }} />)}
                 </button>
@@ -208,7 +218,7 @@ function Trend({ series, group, metric }: { series: ReturnType<typeof report>["s
 }
 
 /** One line per year over the months. The chosen year and the one before are coloured; the rest stay in the background. */
-function Years({ rows, metric }: { rows: ReturnType<typeof yearly>; metric: Metric }) {
+function Years({ rows, metric, onPick }: { rows: ReturnType<typeof yearly>; metric: Metric; onPick: (year: number, month: number) => void }) {
   const [chosen, setChosen] = useState<number>();
   const [hover, setHover] = useState<number>();
   const [table, setTable] = useState(false);
@@ -280,7 +290,7 @@ function Years({ rows, metric }: { rows: ReturnType<typeof yearly>; metric: Metr
               )))}
               <div className="absolute inset-0 flex">
                 {MONTHS.map((m, month) => (
-                  <button key={m} className={`flex-1 ${hover === month ? "bg-sand/40" : ""}`} onMouseEnter={() => setHover(month)} onFocus={() => setHover(month)} onBlur={() => setHover(undefined)}
+                  <button key={m} onClick={() => focus.months[month].orders > 0 && onPick(focus.year, month)} className={`flex-1 cursor-pointer ${hover === month ? "bg-sand/40" : ""}`} onMouseEnter={() => setHover(month)} onFocus={() => setHover(month)} onBlur={() => setHover(undefined)}
                     aria-label={`${m}: ${rows.map((y) => `${y.year} ${values(y)[month] === null ? "no data" : show(metric, y.months[month][metric])}`).join(", ")}`} />
                 ))}
               </div>
@@ -319,7 +329,7 @@ function Years({ rows, metric }: { rows: ReturnType<typeof yearly>; metric: Metr
   );
 }
 
-function Products({ rows }: { rows: { name: string; qty: number; sales: number }[] }) {
+function Products({ rows, onPick }: { rows: { name: string; qty: number; sales: number }[]; onPick: (name: string) => void }) {
   const [by, setBy] = useState<"sales" | "qty">("sales");
   const [all, setAll] = useState(false);
   const sorted = [...rows].sort((a, b) => b[by] - a[by]);
@@ -334,8 +344,10 @@ function Products({ rows }: { rows: { name: string; qty: number; sales: number }
       <ol className="space-y-3">
         {sorted.slice(0, all ? undefined : 5).map((r, i) => (
           <li key={r.name} className="text-sm">
-            <div className="mb-1 flex justify-between gap-3"><span><b className="mr-2 text-muted">{i + 1}</b>{r.name}</span><span className="text-muted">{r.qty.toLocaleString()} sold · {money(r.sales)}</span></div>
-            <div className="h-2 rounded-full bg-sand"><div className="h-2 rounded-full bg-chart" style={{ width: `${(r[by] / max) * 100}%` }} /></div>
+            <button type="button" className="block w-full cursor-pointer rounded text-left hover:bg-sand/60" onClick={() => onPick(r.name)}>
+              <span className="mb-1 flex justify-between gap-3"><span><b className="mr-2 text-muted">{i + 1}</b>{r.name}</span><span className="text-muted">{r.qty.toLocaleString()} sold · {money(r.sales)}</span></span>
+              <span className="block h-2 rounded-full bg-sand"><span className="block h-2 rounded-full bg-chart" style={{ width: `${(r[by] / max) * 100}%` }} /></span>
+            </button>
           </li>
         ))}
       </ol>
@@ -356,6 +368,8 @@ export function Dashboard() {
   const [groupChoice, setGroup] = useState<Group | "auto">("auto");
   const [metric, setMetric] = useState<Metric>("sales");
   const [filters, setFilters] = useState<Filters>({});
+  /* One entry per drill-down: where the dashboard was before it, and what was clicked. */
+  const [trail, setTrail] = useState<{ label: string; range: Range; custom: { from: string; to: string }; group: Group | "auto"; filters: Filters }[]>([]);
 
   const today = new Date();
   const oldest = new Date(sales.reduce((min, o) => Math.min(min, Date.parse(o.createdAt)), today.getTime()));
@@ -367,9 +381,31 @@ export function Dashboard() {
   const categories = [...new Set([...db.products.map((p) => p.category), ...sales.flatMap((o) => o.lines.map((l) => l.category))])].sort();
   const low = db.stock.filter((s) => s.qty <= s.reorderLevel);
   const waiting = kitchenQueue(db.orders).length;
-  const filtered = Object.values(filters).some(Boolean);
+  const filtered = Object.values(filters).some((v) => v !== undefined);
   const entries = (record: Record<string, number>, label: (key: string) => string = (k) => k) =>
-    Object.entries(record).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([key, value]) => ({ label: label(key), value }));
+    Object.entries(record).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([key, value]) => ({ key, label: label(key), value }));
+
+  const drill = (label: string, next: { dates?: [Date, Date]; filters?: Filters }) => {
+    const merged = { ...filters, ...next.filters };
+    const dates = next.dates && { from: isoDay(next.dates[0]), to: isoDay(next.dates[1]) };
+    const sameDates = !dates || (dates.from === isoDay(from) && dates.to === isoDay(to));
+    if (sameDates && JSON.stringify(merged) === JSON.stringify(filters)) return;
+    setTrail([...trail, { label, range, custom, group: groupChoice, filters }]);
+    setFilters(merged);
+    if (dates) {
+      setRange("custom");
+      setCustom(dates);
+      setGroup("auto");
+    }
+  };
+  const rollUp = () => {
+    const last = trail[trail.length - 1];
+    setRange(last.range);
+    setCustom(last.custom);
+    setGroup(last.group);
+    setFilters(last.filters);
+    setTrail(trail.slice(0, -1));
+  };
   const others = (Object.keys(METRICS) as Metric[]).filter((m) => m !== metric);
 
   return (
@@ -426,29 +462,31 @@ export function Dashboard() {
               </dl>
             </div>
           </div>
-          <Trend series={data.series} group={group} metric={metric} />
+          <p className="mb-3 text-xs text-muted">Click any bar to drill down.</p>
+          <Trend series={data.series} group={group} metric={metric} onPick={(date) => drill(dateText(date, group), { dates: drillPeriod(date, group, from, to) })} />
         </section>
       </div>
 
       <Section title="Trend over the years" text={`${METRICS[metric]} by month, one line per year. Pick a year below to compare it with the one before. Follows the filters, not the time range.`}>
-        <Years rows={years} metric={metric} />
+        <Years rows={years} metric={metric} onPick={(year, month) => drill(`${MONTHS[month]} ${year}`, { dates: drillPeriod(new Date(year, month, 1), "month", oldest, today) })} />
       </Section>
 
       <Section title="What sells" text="For the time range and filters above.">
         <div className="grid gap-4 lg:grid-cols-[3fr_2fr]">
-          <Products rows={data.products} />
-          <Bars title="Sales by category" rows={entries(data.byCategory)} />
+          <Products rows={data.products} onPick={(product) => drill(product, { filters: { product } })} />
+          <Bars title="Sales by category" rows={entries(data.byCategory)} onPick={(category) => drill(category, { filters: { category } })} />
         </div>
         <div className="grid gap-4 md:grid-cols-2">
-          <Bars title="Walk-in vs online" rows={entries(data.byChannel, (k) => CHANNEL_LABEL[k])} />
-          <Bars title="Payment methods" rows={entries(data.byMethod, (k) => METHOD_LABEL[k as PayMethod])} />
+          <Bars title="Walk-in vs online" rows={entries(data.byChannel, (k) => CHANNEL_LABEL[k])} onPick={(k, label) => drill(label, { filters: { channel: k as Filters["channel"] } })} />
+          <Bars title="Payment methods" rows={entries(data.byMethod, (k) => METHOD_LABEL[k as PayMethod])} onPick={(k, label) => drill(label, { filters: { method: k as PayMethod } })} />
         </div>
       </Section>
 
       <Section title="When customers buy" text="Plan staff and prep around the peaks.">
         <div className="grid gap-4 lg:grid-cols-2">
-          <Columns title="Time of day" note="orders" labels={Array.from({ length: 13 }, (_, i) => `${((i + 9) % 12) + 1} ${i + 10 < 12 ? "AM" : "PM"}`)} values={Array.from({ length: 13 }, (_, i) => (i === 0 ? data.byHour.slice(0, 11) : i === 12 ? data.byHour.slice(22) : [data.byHour[i + 10]]).reduce((a, b) => a + b, 0))} />
-          <Columns title="Day of the week" note="orders" labels={WEEKDAYS} values={data.byWeekday} />
+          <Columns title="Time of day" note="orders" labels={Array.from({ length: 13 }, (_, i) => `${((i + 9) % 12) + 1} ${i + 10 < 12 ? "AM" : "PM"}`)} values={Array.from({ length: 13 }, (_, i) => (i === 0 ? data.byHour.slice(0, 11) : i === 12 ? data.byHour.slice(22) : [data.byHour[i + 10]]).reduce((a, b) => a + b, 0))}
+            onPick={(i) => drill(hourText(i + 10), { filters: { hours: i === 0 ? [0, 10] : i === 12 ? [22, 23] : [i + 10, i + 10] } })} />
+          <Columns title="Day of the week" note="orders" labels={WEEKDAYS} values={data.byWeekday} onPick={(weekday) => drill(`${new Date(2026, 0, 5 + weekday).toLocaleDateString("en-PH", { weekday: "long" })}s`, { filters: { weekday } })} />
         </div>
       </Section>
 
@@ -479,6 +517,13 @@ export function Dashboard() {
           </div>
         </div>
       </Section>
+
+      {trail.length > 0 && (
+        <nav aria-label="Drill-down" className="sticky bottom-3 z-20 flex items-center gap-3 rounded-lg border border-mustard bg-paper p-2 shadow-lg">
+          <button type="button" className="btn btn-primary shrink-0" onClick={rollUp}>← Back</button>
+          <p className="min-w-0 truncate text-sm text-muted">All › <b className="text-ink">{trail.map((t) => t.label).join(" › ")}</b></p>
+        </nav>
+      )}
     </div>
   );
 }

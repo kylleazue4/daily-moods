@@ -5,8 +5,9 @@ import type { Order, OrderLine, PayMethod } from "./types.ts";
 export type Sale = Pick<Order, "id" | "createdAt" | "channel" | "method" | "payment" | "status" | "total"> & {
   lines: Pick<OrderLine, "name" | "category" | "price" | "qty">[];
 };
-export type Group = "day" | "week" | "month" | "year";
-export type Filters = { channel?: Order["channel"]; method?: PayMethod; category?: string };
+export type Group = "hour" | "day" | "week" | "month" | "year";
+/** hours is an inclusive range of the day; weekday counts from Monday = 0. */
+export type Filters = { channel?: Order["channel"]; method?: PayMethod; category?: string; product?: string; hours?: [number, number]; weekday?: number };
 export type Totals = { sales: number; orders: number; items: number; average: number };
 
 const empty = (): Totals => ({ sales: 0, orders: 0, items: 0, average: 0 });
@@ -19,30 +20,43 @@ const add = (t: Totals, sales: number, items: number) => {
 const midnight = (d: Date, days = 0) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + days);
 
 /** Paid orders that match the filters, reduced to the matching lines when a category is chosen. */
-function* matching(orders: Sale[], { channel, method, category }: Filters) {
+function* matching(orders: Sale[], { channel, method, category, product, hours, weekday }: Filters) {
   for (const order of orders) {
     if (order.payment !== "paid" || order.status === "cancelled") continue;
     if ((channel && order.channel !== channel) || (method && order.method !== method)) continue;
-    const lines = category ? order.lines.filter((l) => l.category === category) : order.lines;
-    if (category && !lines.length) continue;
-    const sales = category ? lines.reduce((sum, l) => sum + l.price * l.qty, 0) : order.total;
-    yield { order, lines, sales, items: lines.reduce((sum, l) => sum + l.qty, 0), at: new Date(order.createdAt) };
+    const at = new Date(order.createdAt);
+    if (hours && (at.getHours() < hours[0] || at.getHours() > hours[1])) continue;
+    if (weekday !== undefined && (at.getDay() + 6) % 7 !== weekday) continue;
+    const narrowed = Boolean(category || product);
+    const lines = narrowed ? order.lines.filter((l) => (!category || l.category === category) && (!product || l.name === product)) : order.lines;
+    if (narrowed && !lines.length) continue;
+    const sales = narrowed ? lines.reduce((sum, l) => sum + l.price * l.qty, 0) : order.total;
+    yield { order, lines, sales, items: lines.reduce((sum, l) => sum + l.qty, 0), at };
   }
 }
 
 const bucketStart = (d: Date, group: Group) =>
-  group === "year" ? new Date(d.getFullYear(), 0, 1)
+  group === "hour" ? new Date(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours())
+  : group === "year" ? new Date(d.getFullYear(), 0, 1)
   : group === "month" ? new Date(d.getFullYear(), d.getMonth(), 1)
   : group === "week" ? midnight(d, -((d.getDay() + 6) % 7))
   : midnight(d);
 const bucketAfter = (d: Date, group: Group) =>
-  group === "year" ? new Date(d.getFullYear() + 1, 0, 1)
+  group === "hour" ? new Date(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours() + 1)
+  : group === "year" ? new Date(d.getFullYear() + 1, 0, 1)
   : group === "month" ? new Date(d.getFullYear(), d.getMonth() + 1, 1)
   : midnight(d, group === "week" ? 7 : 1);
 
 export function autoGroup(from: Date, to: Date): Group {
   const days = Math.round((midnight(to).getTime() - midnight(from).getTime()) / 86400000) + 1;
-  return days <= 45 ? "day" : days <= 190 ? "week" : "month";
+  return days <= 1 ? "hour" : days <= 45 ? "day" : days <= 190 ? "week" : "month";
+}
+
+/** The first and last day behind one bar, kept inside the dates already shown. */
+export function drillPeriod(start: Date, group: Group, from: Date, to: Date): [Date, Date] {
+  const first = midnight(bucketStart(start, group));
+  const last = group === "hour" ? first : midnight(bucketAfter(bucketStart(start, group), group), -1);
+  return [first < midnight(from) ? midnight(from) : first, last > midnight(to) ? midnight(to) : last];
 }
 
 /** When records begin: a comparison with an earlier, empty time would mislead. */

@@ -123,6 +123,19 @@ export function createClient({ url, key, storageKey, storage, fetch: send = (...
       }
     },
 
+    /** Private delivery photos: only people allowed by the storage policies can read them. */
+    async uploadProof(path: string, file: Blob) {
+      await authed(`/storage/v1/object/proofs/${path}`, { body: file, headers: { "Content-Type": file.type } });
+      return path;
+    },
+    async downloadProof(path: string): Promise<Blob> {
+      const response = await send(`${base}/storage/v1/object/authenticated/proofs/${path}`, {
+        headers: { apikey: key, Authorization: `Bearer ${await token()}` },
+      });
+      if (!response.ok) throw new ApiError("The photo could not be loaded.", response.status);
+      return response.blob();
+    },
+
     async upload(path: string, file: Blob) {
       await authed(`/storage/v1/object/photos/${path}`, { body: file, headers: { "Content-Type": file.type } });
       return `${base}/storage/v1/object/public/photos/${path}`;

@@ -36,10 +36,10 @@ export const when = (iso: string) =>
   new Date(iso).toLocaleString("en-PH", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 export const METHOD_LABEL: Record<PayMethod, string> = { cash: "Cash", card: "Card", gcash: "GCash", maya: "Maya" };
 export const STATUS_LABEL: Record<OrderStatus, string> = {
-  placed: "Order placed", preparing: "Order preparing", ready: "Order ready", cancelled: "Cancelled",
+  placed: "Order placed", preparing: "Order preparing", ready: "Order ready", out_for_delivery: "Out for delivery", delivered: "Delivered", cancelled: "Cancelled",
 };
 export const paymentText = (o: Order) =>
-  o.payment === "unpaid" ? "Pay at pickup" : `${o.payment === "refunded" ? "Refunded" : "Paid"} · ${o.method ? METHOD_LABEL[o.method] : ""}`;
+  o.payment === "unpaid" ? (o.orderType === "delivery" ? "Pay on delivery" : "Pay at pickup") : `${o.payment === "refunded" ? "Refunded" : "Paid"} · ${o.method ? METHOD_LABEL[o.method] : ""}`;
 
 /* ---------- Pieces ---------- */
 const ICONS: Record<string, string> = {
@@ -245,7 +245,7 @@ export function PageHead({ title, text, eyebrow, children }: { title: string; te
 }
 
 export function StatusBadge({ status }: { status: OrderStatus }) {
-  const tone = status === "ready" ? "badge-ok" : status === "cancelled" ? "badge-bad" : status === "preparing" ? "badge-info" : "badge-warn";
+  const tone = status === "ready" || status === "delivered" ? "badge-ok" : status === "cancelled" ? "badge-bad" : status === "preparing" || status === "out_for_delivery" ? "badge-info" : "badge-warn";
   return <span className={`badge ${tone}`}>{STATUS_LABEL[status]}</span>;
 }
 
@@ -282,6 +282,22 @@ export const formValues = (event: FormEvent<HTMLFormElement>) => {
   return Object.fromEntries(new FormData(event.currentTarget)) as Record<string, string>;
 };
 
+/** A button that opens the private completion photo of a delivery. */
+export function ProofButton({ path }: { path: string }) {
+  const [src, setSrc] = useState("");
+  const { error, busy, attempt } = useAction();
+  useEffect(() => () => { if (src) URL.revokeObjectURL(src); }, [src]);
+  return (
+    <>
+      <button type="button" className="btn btn-soft" disabled={busy} onClick={() => void attempt(async () => setSrc(URL.createObjectURL(await api.proofPhoto(path))))}>
+        {busy ? "Loading…" : "Delivery photo"}
+      </button>
+      <ErrorNote message={error} />
+      {src && <Modal title="Delivery photo" onClose={() => setSrc("")}><img src={src} alt="Proof that the order was delivered" className="max-h-[70vh] w-full rounded-lg object-contain" /></Modal>}
+    </>
+  );
+}
+
 /* ---------- Account forms used by every portal ---------- */
 export function ProfileForm({ user }: { user: User }) {
   const { error, ok, busy, attempt } = useAction();
@@ -296,7 +312,7 @@ export function ProfileForm({ user }: { user: User }) {
       <h2 className="font-bold">Personal info</h2>
       <Field label="Full name"><input className="input" name="name" defaultValue={user.name} required /></Field>
       <Field label="Email"><input className="input" name="email" type="email" defaultValue={user.email} required /></Field>
-      <Field label="Mobile number"><input className="input" name="phone" type="tel" defaultValue={user.phone} /></Field>
+      <Field label={user.role === "rider" ? "Mobile number (only an admin can change it)" : "Mobile number"}><input className="input" name="phone" type="tel" defaultValue={user.phone} readOnly={user.role === "rider"} /></Field>
       <ErrorNote message={error} /><OkNote message={ok} />
       <button className="btn btn-primary" disabled={busy}>Save changes</button>
     </form>

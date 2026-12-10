@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { autoGroup, report, yearly, type Sale } from "./analytics.ts";
+import { autoGroup, drillPeriod, report, yearly, type Sale } from "./analytics.ts";
 
 const day = (y: number, m: number, d: number, h = 12) => new Date(y, m - 1, d, h);
 const sale = (at: Date, extra: Partial<Sale> = {}): Sale => ({
@@ -69,4 +69,26 @@ test("does not compare against a time before records began", () => {
   assert.equal(report([sale(day(2026, 2, 1)), sale(day(2026, 3, 2))], march).comparable, true);
   const rows = yearly([sale(day(2024, 9, 1)), sale(day(2025, 1, 3)), sale(day(2026, 1, 3))], {}, day(2026, 3, 10));
   assert.deepEqual(rows.map((y) => y.partial), [true, false, false]);
+});
+
+test("a single day is grouped by hour", () => {
+  assert.equal(autoGroup(day(2026, 3, 5), day(2026, 3, 5)), "hour");
+  const r = report([sale(day(2026, 3, 5, 14))], { from: day(2026, 3, 5), to: day(2026, 3, 5), group: "hour" });
+  assert.equal(r.series.length, 24);
+  assert.equal(r.series[14].total.sales, 250);
+});
+
+test("drill filters narrow by product, hour of day and weekday", () => {
+  const orders = [sale(day(2026, 3, 2, 11)), sale(day(2026, 3, 3, 18))]; // a Monday and a Tuesday
+  assert.equal(report(orders, { ...march, product: "Cola" }).current.sales, 100);
+  assert.equal(report(orders, { ...march, hours: [18, 18] }).current.orders, 1);
+  assert.equal(report(orders, { ...march, weekday: 0 }).byHour[11], 1);
+  assert.equal(report(orders, { ...march, weekday: 0 }).current.orders, 1);
+});
+
+test("drilling into a bar keeps to the dates already shown", () => {
+  assert.deepEqual(drillPeriod(day(2026, 3, 1, 0), "month", day(2026, 3, 10), day(2026, 5, 1)), [day(2026, 3, 10, 0), day(2026, 3, 31, 0)]);
+  assert.deepEqual(drillPeriod(day(2026, 1, 1, 0), "year", day(2025, 1, 1), day(2026, 2, 15)), [day(2026, 1, 1, 0), day(2026, 2, 15, 0)]);
+  assert.deepEqual(drillPeriod(day(2026, 3, 9, 0), "week", day(2026, 3, 1), day(2026, 3, 31)), [day(2026, 3, 9, 0), day(2026, 3, 15, 0)]);
+  assert.deepEqual(drillPeriod(day(2026, 3, 9, 0), "day", day(2026, 3, 1), day(2026, 3, 31)), [day(2026, 3, 9, 0), day(2026, 3, 9, 0)]);
 });

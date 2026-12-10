@@ -2,12 +2,14 @@ import { useState, type ReactNode } from "react";
 import { api, useAccount, useDb } from "../lib/data.ts";
 import type { EmployeeRole, Ingredient, Order, Product, Role, StockItem, User } from "../lib/types.ts";
 import { TYPE_LABEL } from "./Staff.tsx";
+import { shrinkPhoto } from "../lib/shrink.ts";
+import { DeliveryTracker } from "../customer/Delivery.tsx";
 import {
   Confirm, Empty, ErrorNote, Field, formValues, METHOD_LABEL, MIN_PASSWORD, Modal, money, OkNote, PageHead, PasswordForm, paymentText,
-  Icon, Img, ProfileForm, StatusBadge, useAction, when,
+  Icon, Img, ProfileForm, ProofButton, StatusBadge, useAction, when,
 } from "../ui.tsx";
 
-const ROLE_LABEL: Record<Role, string> = { customer: "Customer", front: "Front staff", back: "Back staff", admin: "Admin" };
+const ROLE_LABEL: Record<Role, string> = { customer: "Customer", front: "Front staff", back: "Back staff", rider: "Rider", admin: "Admin" };
 const isLow = (s: StockItem) => s.qty <= s.reorderLevel;
 const day = (d: Date) => d.toLocaleDateString("en-PH", { month: "short", day: "numeric" });
 
@@ -28,7 +30,9 @@ export function Orders() {
   const [tab, setTab] = useState<"open" | "all">("open");
   const [cancelling, setCancelling] = useState<Order>();
   const { error, attempt } = useAction();
-  const open = (o: Order) => o.status === "placed" || o.status === "preparing" || (o.status === "ready" && o.payment === "unpaid");
+  const [tracking, setTracking] = useState<string>();
+  const tracked = db.orders.find((o) => o.id === tracking && o.status === "out_for_delivery");
+  const open = (o: Order) => o.status === "placed" || o.status === "preparing" || o.status === "out_for_delivery" || (o.status === "ready" && (o.payment === "unpaid" || o.orderType === "delivery"));
   const shown = db.orders.filter((o) => tab === "all" || open(o));
   return (
     <>
@@ -45,16 +49,23 @@ export function Orders() {
             <tbody>
               {shown.map((o) => (
                 <tr key={o.id}>
-                  <td><b>{o.number}</b></td><td>{when(o.createdAt)}</td><td>{o.customerName}</td><td>{TYPE_LABEL[o.orderType]}</td>
+                  <td><b>{o.number}</b></td><td>{when(o.createdAt)}</td>
+                  <td>{o.customerName}{o.address && <span className="block text-xs text-muted">{o.address} · {o.contactPhone}</span>}</td>
+                  <td>{TYPE_LABEL[o.orderType]}{o.orderType === "delivery" && <span className="block text-xs text-muted">{o.status === "ready" ? (o.riderName ? `Offered to ${o.riderName}` : "Waiting for a rider") : o.riderName}</span>}</td>
                   <td>{o.lines.map((l) => `${l.qty} × ${l.name}`).join(", ")}</td><td>{money(o.total)}</td><td>{paymentText(o)}</td>
                   <td><StatusBadge status={o.status} /></td>
-                  <td>{o.status !== "cancelled" && <button className="btn btn-ghost !text-danger" onClick={() => setCancelling(o)}>Cancel</button>}</td>
+                  <td className="whitespace-nowrap">
+                    {o.status === "out_for_delivery" && <button className="btn btn-soft mr-1" onClick={() => setTracking(o.id)}>Track</button>}
+                    {o.proofPhoto && <ProofButton path={o.proofPhoto} />}
+                    {o.status !== "cancelled" && o.status !== "delivered" && <button className="btn btn-ghost !text-danger" onClick={() => setCancelling(o)}>Cancel</button>}
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       )}
+      {tracked && <Modal title={`${tracked.number} · on the way`} onClose={() => setTracking(undefined)}><DeliveryTracker order={tracked} /></Modal>}
       {cancelling && (
         <Confirm title={`Cancel ${cancelling.number}?`} action="Cancel order"
           text={cancelling.payment === "paid" ? "The order is marked refunded and its ingredients go back into stock. Give the money back yourself." : "The order is cancelled and its ingredients go back into stock."}
@@ -307,18 +318,6 @@ export function Products() {
 }
 
 /** Shrinks a photo before uploading it. */
-async function shrinkPhoto(file: File): Promise<Blob> {
-  const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, 1200 / Math.max(bitmap.width, bitmap.height));
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.round(bitmap.width * scale);
-  canvas.height = Math.round(bitmap.height * scale);
-  canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  return new Promise((resolve, reject) =>
-    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("That file is not a readable image."))), "image/jpeg", 0.82),
-  );
-}
-
 function PhotoField({ value, onChange }: { value: string; onChange: (url: string) => void }) {
   const { error, busy, attempt } = useAction();
   return (
@@ -392,14 +391,16 @@ export function Accounts({ user }: { user: User }) {
   const [tab, setTab] = useState<"employees" | "customers">("employees");
   const [creating, setCreating] = useState(false);
   const [blocking, setBlocking] = useState<User>();
+  const [numbering, setNumbering] = useState<User>();
   const { error, ok, attempt } = useAction();
+  const duty = (u: User) => db.orders.some((o) => o.riderId === u.id && o.status === "out_for_delivery") ? "Delivering" : db.orders.some((o) => o.riderId === u.id && o.status === "ready") ? "Offered a delivery" : u.onDuty ? "On duty" : "Off duty";
   const shown = db.users.filter((u) => (u.role === "customer") === (tab === "customers"));
   const verb = tab === "employees" ? "Suspend" : "Ban";
   const setBlocked = (target: User, blocked: boolean) =>
     void attempt(() => api.setBlocked(target.id, blocked), `${target.name}'s account was ${blocked ? (tab === "employees" ? "suspended" : "banned") : "restored"}.`);
   return (
     <>
-      <PageHead eyebrow="Staff & customers" title="Accounts" text="Details can only be edited by the account owner.">
+      <PageHead eyebrow="Staff & customers" title="Accounts" text="People edit their own details. Employee mobile numbers are managed here.">
         <button className="btn btn-primary" onClick={() => setCreating(true)}>New employee</button>
       </PageHead>
       <div className="tabs mb-4">
@@ -415,8 +416,8 @@ export function Accounts({ user }: { user: User }) {
                 <tr key={u.id}>
                   <td><b>{u.name}</b>{u.id === user.id && <span className="text-muted"> (you)</span>}</td>
                   <td>{u.email}</td>
-                  <td>{u.phone || "—"}</td>
-                  <td>{ROLE_LABEL[u.role]}</td>
+                  <td className="whitespace-nowrap">{u.phone || "—"}{u.role !== "customer" && <button className="btn btn-ghost !min-h-8 ml-1 text-xs" onClick={() => setNumbering(u)}>Edit</button>}</td>
+                  <td>{ROLE_LABEL[u.role]}{u.role === "rider" && <span className="block text-xs text-muted">{duty(u)}</span>}</td>
                   <td>{day(new Date(u.createdAt))}</td>
                   <td>
                     <span className={`badge ${u.blocked ? "badge-bad" : u.mustChangePassword ? "badge-warn" : "badge-ok"}`}>
@@ -435,6 +436,7 @@ export function Accounts({ user }: { user: User }) {
         </div>
       )}
       {creating && <NewEmployee onClose={() => setCreating(false)} />}
+      {numbering && <PhoneForm user={numbering} onClose={() => setNumbering(undefined)} />}
       {blocking && (
         <Confirm title={`${verb} ${blocking.name}?`} action={verb} text="They are signed out and cannot log in until you restore the account."
           onClose={() => setBlocking(undefined)} onYes={() => setBlocked(blocking, true)} />
@@ -443,8 +445,29 @@ export function Accounts({ user }: { user: User }) {
   );
 }
 
+const RIDER_PHONE = "09[0-9]{9}";
+
+function PhoneForm({ user, onClose }: { user: User; onClose: () => void }) {
+  const { error, busy, attempt } = useAction();
+  const rider = user.role === "rider";
+  return (
+    <Modal title={`Mobile number for ${user.name}`} onClose={onClose}>
+      <form className="space-y-3" onSubmit={async (e) => {
+        const v = formValues(e);
+        if (await attempt(() => api.setEmployeePhone(user.id, v.phone))) onClose();
+      }}>
+        <Field label="Mobile number"><input className="input" name="phone" type="tel" defaultValue={user.phone} required={rider} pattern={rider ? RIDER_PHONE : undefined} placeholder="09XXXXXXXXX" /></Field>
+        <ErrorNote message={error} />
+        <button className="btn btn-primary w-full" disabled={busy}>Save number</button>
+      </form>
+    </Modal>
+  );
+}
+
 function NewEmployee({ onClose }: { onClose: () => void }) {
   const { error, busy, attempt } = useAction();
+  const [role, setRole] = useState<EmployeeRole>("front");
+  const rider = role === "rider";
   return (
     <Modal title="New employee account" onClose={onClose}>
       <form className="space-y-3" onSubmit={async (e) => {
@@ -453,8 +476,8 @@ function NewEmployee({ onClose }: { onClose: () => void }) {
       }}>
         <Field label="Full name"><input className="input" name="name" required /></Field>
         <Field label="Email"><input className="input" name="email" type="email" required autoComplete="off" /></Field>
-        <Field label="Mobile number"><input className="input" name="phone" type="tel" /></Field>
-        <Field label="Role"><select className="input" name="role"><option value="front">Front staff (POS)</option><option value="back">Back staff (kitchen)</option><option value="admin">Admin</option></select></Field>
+        <Field label={rider ? "Mobile number (the rider cannot change it)" : "Mobile number"}><input className="input" name="phone" type="tel" required={rider} pattern={rider ? RIDER_PHONE : undefined} placeholder="09XXXXXXXXX" /></Field>
+        <Field label="Role"><select className="input" name="role" value={role} onChange={(e) => setRole(e.target.value as EmployeeRole)}><option value="front">Front staff (POS)</option><option value="back">Back staff (kitchen)</option><option value="rider">Rider (delivery)</option><option value="admin">Admin</option></select></Field>
         <Field label="Temporary password"><input className="input" name="password" type="text" required minLength={MIN_PASSWORD} autoComplete="off" /></Field>
         <p className="text-xs text-muted">Give this password to the employee privately. They must change it the first time they sign in. If Supabase asks for email confirmation, they confirm first.</p>
         <ErrorNote message={error} />
@@ -482,7 +505,7 @@ export function StoreForm() {
   return (
     <form className="card mt-6 max-w-4xl space-y-4" onSubmit={(e) => {
       const v = formValues(e);
-      void attempt(() => api.saveStore({ address: v.address.trim(), hours: v.hours.trim(), heroImage }), "Store details saved.");
+      void attempt(() => api.saveStore({ address: v.address.trim(), hours: v.hours.trim(), heroImage, deliveryFee: Number(v.deliveryFee || 0) }), "Store details saved.");
     }}>
       <div>
         <h2 className="font-bold">Store details</h2>
@@ -490,6 +513,7 @@ export function StoreForm() {
       </div>
       <Field label="Pickup address"><input className="input" name="address" defaultValue={store.address} /></Field>
       <Field label="Opening hours"><input className="input" name="hours" defaultValue={store.hours} /></Field>
+      <Field label="Delivery fee (₱, 0 for free)"><input className="input" name="deliveryFee" type="number" min="0" max="10000" step="any" defaultValue={store.deliveryFee} /></Field>
       <div><p className="mb-1.5 text-xs font-semibold text-muted">Home page picture</p><PhotoField value={heroImage} onChange={setHeroImage} /></div>
       <ErrorNote message={error} /><OkNote message={ok} />
       <button className="btn btn-primary" disabled={busy}>Save store details</button>

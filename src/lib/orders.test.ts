@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isActive, kitchenQueue, myPrepared, mySales, toCollect } from "./orders.ts";
+import { currentDelivery, isActive, kitchenQueue, myPrepared, mySales, offeredDelivery, toCollect } from "./orders.ts";
 import type { Order } from "./types.ts";
 
 const NOW = new Date("2026-03-10T15:00:00");
@@ -45,4 +45,24 @@ test("a customer's order stays on the home page until it is over", () => {
   assert.equal(isActive(order("c", { status: "ready" }), NOW), true);
   assert.equal(isActive(order("d", { status: "ready", createdAt: "2026-03-08T10:00:00" }), NOW), false);
   assert.equal(isActive(order("e", { status: "cancelled" }), NOW), false);
+});
+
+test("a delivery is never collected at the counter", () => {
+  assert.deepEqual(ids(toCollect([order("d", { orderType: "delivery", status: "ready", payment: "unpaid" })])), []);
+});
+
+test("a delivery stays active until it is delivered, even past midnight", () => {
+  const old = { orderType: "delivery" as const, createdAt: "2026-03-08T23:50:00" };
+  assert.equal(isActive(order("a", { ...old, status: "out_for_delivery" }), NOW), true);
+  assert.equal(isActive(order("b", { ...old, status: "ready" }), NOW), true);
+  assert.equal(isActive(order("c", { ...old, status: "delivered" }), NOW), false);
+});
+
+test("an offer waits for the rider's answer and is not yet the delivery in hand", () => {
+  const orders = [
+    order("offer", { orderType: "delivery", status: "ready", riderId: "r1" }),
+    order("other", { orderType: "delivery", status: "ready", riderId: "r2" }),
+  ];
+  assert.equal(offeredDelivery(orders, "r1")?.id, "offer");
+  assert.equal(currentDelivery(orders, "r1"), undefined);
 });

@@ -18,7 +18,7 @@ export function Kitchen() {
             <div className="flex items-center justify-between gap-2"><b className="text-lg">{order.number}</b><StatusBadge status={order.status} /></div>
             <p className="text-sm">
               <b>{TYPE_LABEL[order.orderType]} · {order.customerName}</b>
-              <span className="block text-muted">Ordered {when(order.createdAt)}{order.channel === "online" && ` · pickup ${order.pickupAt ? when(order.pickupAt) : "as soon as ready"}`}</span>
+              <span className="block text-muted">Ordered {when(order.createdAt)}{order.channel === "online" && order.orderType === "pickup" && ` · pickup ${order.pickupAt ? when(order.pickupAt) : "as soon as ready"}`}</span>
             </p>
             <ul className="flex-1 space-y-1 border-y border-line py-3">{order.lines.map((l) => <li key={l.id}><b>{l.qty} ×</b> {l.name}</li>)}</ul>
             {order.note && <p className="rounded-md bg-mustard/15 px-3 py-2 text-sm">Note: {order.note}</p>}

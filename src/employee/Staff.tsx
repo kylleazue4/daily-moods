@@ -9,7 +9,7 @@ import {
 } from "../ui.tsx";
 
 export const METHODS: PayMethod[] = ["cash", "gcash", "maya", "card"];
-export const TYPE_LABEL = { pickup: "Online pickup", dine_in: "Dine in", take_out: "Take out" };
+export const TYPE_LABEL = { pickup: "Online pickup", dine_in: "Dine in", take_out: "Take out", delivery: "Delivery" };
 
 /* ---------- Point of sale ---------- */
 export function Pos() {

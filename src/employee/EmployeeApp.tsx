@@ -1,9 +1,10 @@
 import { Suspense, useEffect, type ReactNode } from "react";
 import { lazyScreen, whenIdle } from "../lib/lazy.ts";
 import { api, useAccount, useDb } from "../lib/data.ts";
+import { useShareLocation } from "../lib/location.ts";
 import { BannerPhoto, ErrorNote, Field, formValues, go, Icon, Logo, PageLoading, PasswordForm, Redirect, ThemeToggle, useAction } from "../ui.tsx";
 import { PHOTOS } from "../customer/photos.ts";
-import { kitchenQueue, toCollect } from "../lib/orders.ts";
+import { currentDelivery, kitchenQueue, offeredDelivery, toCollect } from "../lib/orders.ts";
 import type { EmployeeRole } from "../lib/types.ts";
 
 // Every screen is its own download, fetched when first opened and warmed up in the background after sign-in.
@@ -18,10 +19,12 @@ const Products = lazyScreen(() => import("./Admin.tsx").then((m) => ({ default: 
 const Accounts = lazyScreen(() => import("./Admin.tsx").then((m) => ({ default: m.Accounts })));
 const Settings = lazyScreen(() => import("./Admin.tsx").then((m) => ({ default: m.Settings })));
 const StoreForm = lazyScreen(() => import("./Admin.tsx").then((m) => ({ default: m.StoreForm })));
-const PRELOAD: Record<string, { preload: () => void }> = { pos: Pos, history: History, kitchen: Kitchen, prepared: Prepared, dashboard: Dashboard, orders: Orders, inventory: Inventory, products: Products, accounts: Accounts, settings: Settings };
+const Deliveries = lazyScreen(() => import("./Rider.tsx").then((m) => ({ default: m.Deliveries })));
+const Delivered = lazyScreen(() => import("./Rider.tsx").then((m) => ({ default: m.Delivered })));
+const PRELOAD: Record<string, { preload: () => void }> = { deliveries: Deliveries, delivered: Delivered, pos: Pos, history: History, kitchen: Kitchen, prepared: Prepared, dashboard: Dashboard, orders: Orders, inventory: Inventory, products: Products, accounts: Accounts, settings: Settings };
 
 const BANNERS: Record<string, string> = {
-  pos: PHOTOS.burger2, kitchen: PHOTOS.chicken2, history: PHOTOS.sandwich2, prepared: PHOTOS.sandwich2, dashboard: PHOTOS.hero,
+  deliveries: PHOTOS.burger2, delivered: PHOTOS.sandwich2, pos: PHOTOS.burger2, kitchen: PHOTOS.chicken2, history: PHOTOS.sandwich2, prepared: PHOTOS.sandwich2, dashboard: PHOTOS.hero,
   orders: PHOTOS.burger2, inventory: PHOTOS.chicken, products: PHOTOS.sandwich, accounts: PHOTOS.drink, settings: PHOTOS.burger,
 };
 const HEADER = "sticky top-0 z-30 bg-page shadow-[0_1px_5px_rgb(74_44_29/0.13)] print:hidden";
@@ -30,14 +33,23 @@ const HEADER_ROW = "flex flex-wrap items-center gap-x-5 px-4 md:min-h-17 md:px-[
 const NAV = {
   front: [["pos", "register", "Point of sale"], ["history", "clock", "Transaction history"]],
   back: [["kitchen", "bag", "Kitchen orders"], ["prepared", "clock", "Prepared history"]],
+  rider: [["deliveries", "bag", "My delivery"], ["delivered", "clock", "Delivery history"], ["settings", "gear", "Settings"]],
   admin: [["dashboard", "chart", "Dashboard"], ["orders", "bag", "Orders"], ["inventory", "box", "Inventory"], ["products", "tag", "Products"], ["accounts", "users", "Accounts"], ["settings", "gear", "Settings"]],
 };
-const ROLE_NAME: Record<EmployeeRole, string> = { front: "Front staff", back: "Back staff", admin: "Admin" };
+const ROLE_NAME: Record<EmployeeRole, string> = { front: "Front staff", back: "Back staff", rider: "Rider", admin: "Admin" };
 
 export default function EmployeeApp({ path }: { path: string }) {
   const user = useAccount();
   const db = useDb();
-  const leave = () => void api.signOut().then(() => go("/admin/login"));
+  const rider = user?.role === "rider" && !user.mustChangePassword;
+  // Follows the rider on every tab while they are on duty.
+  useShareLocation(Boolean(rider && user!.onDuty), api.sendLocation);
+  const leave = () => void (async () => {
+    // A rider who signs out should not be given new deliveries. With one in hand, the database keeps them on duty.
+    if (rider && user!.onDuty) await api.setOnDuty(false).catch(() => undefined);
+    await api.signOut();
+    go("/admin/login");
+  })();
   const role_ = user?.role;
   useEffect(() => {
     const slugs = NAV[role_ as EmployeeRole]?.map(([slug]) => slug) ?? [];
@@ -68,7 +80,7 @@ export default function EmployeeApp({ path }: { path: string }) {
       <div className="grid min-h-screen place-items-center p-4">
         <div className="card max-w-md space-y-3 text-center">
           <b>This account has no employee screen yet.</b>
-          <p className="text-sm text-muted">Run supabase/split-staff-roles.sql in Supabase, then sign in again.</p>
+          <p className="text-sm text-muted">Run supabase/split-staff-roles.sql and add-delivery.sql in Supabase, then sign in again.</p>
           <button className="btn btn-primary" onClick={leave}>Sign out</button>
         </div>
       </div>
@@ -76,10 +88,12 @@ export default function EmployeeApp({ path }: { path: string }) {
   const page = path.split("/")[2] ?? "";
   if (!nav.some(([slug]) => slug === page)) return <Redirect to={`/admin/${nav[0][0]}`} />;
 
-  const counts: Record<string, number> = { kitchen: kitchenQueue(db.orders).length, pos: toCollect(db.orders).length };
+  const counts: Record<string, number> = { kitchen: kitchenQueue(db.orders).length, pos: toCollect(db.orders).length, deliveries: currentDelivery(db.orders, user.id) || offeredDelivery(db.orders, user.id) ? 1 : 0 };
   const screens: Record<string, ReactNode> = {
     pos: <Pos />,
     history: <History />,
+    deliveries: <Deliveries />,
+    delivered: <Delivered />,
     kitchen: <Kitchen />,
     prepared: <Prepared />,
     dashboard: <Dashboard />,

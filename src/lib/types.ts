@@ -1,5 +1,5 @@
-/** front = counter and POS, back = kitchen. */
-export type Role = "customer" | "front" | "back" | "admin";
+/** front = counter and POS, back = kitchen, rider = delivery. */
+export type Role = "customer" | "front" | "back" | "rider" | "admin";
 export type EmployeeRole = Exclude<Role, "customer">;
 export type PayMethod = "cash" | "card" | "gcash" | "maya";
 
@@ -13,6 +13,8 @@ export type User = {
   blocked: boolean;
   mustChangePassword: boolean;
   createdAt: string;
+  /** Riders only: taking deliveries right now. */
+  onDuty: boolean;
 };
 
 export type Ingredient = { stockId: string; qty: number };
@@ -61,7 +63,7 @@ export type StockDump = {
   createdAt: string;
 };
 
-export type OrderStatus = "placed" | "preparing" | "ready" | "cancelled";
+export type OrderStatus = "placed" | "preparing" | "ready" | "out_for_delivery" | "delivered" | "cancelled";
 
 export type OrderLine = {
   id: string;
@@ -82,7 +84,20 @@ export type Order = {
   cashierId?: string;
   preparedBy?: string;
   preparedAt?: string;
-  orderType: "pickup" | "dine_in" | "take_out";
+  orderType: "pickup" | "dine_in" | "take_out" | "delivery";
+  /** Delivery orders only. */
+  address?: string;
+  contactPhone?: string;
+  spot?: { lat: number; lng: number };
+  deliveryFee?: number;
+  riderId?: string;
+  riderName?: string;
+  riderPhone?: string;
+  /** Set while a rider has been asked but has not answered. */
+  offeredAt?: string;
+  deliveredAt?: string;
+  /** Path of the completion photo in private storage. */
+  proofPhoto?: string;
   lines: OrderLine[];
   total: number;
   /** Unset until a pay-at-pickup order is collected. */
@@ -95,7 +110,7 @@ export type Order = {
   createdAt: string;
 };
 
-export type StoreInfo = { address: string; hours: string; heroImage: string };
+export type StoreInfo = { address: string; hours: string; heroImage: string; deliveryFee: number };
 
 export type Db = {
   store: StoreInfo;
@@ -106,4 +121,6 @@ export type Db = {
   restocks: Restock[];
   dumps: StockDump[];
   users: User[];
+  /** Riders' latest positions (their own, or all for an admin). */
+  locations: { riderId: string; lat: number; lng: number; accuracy: number; updatedAt: string }[];
 };
